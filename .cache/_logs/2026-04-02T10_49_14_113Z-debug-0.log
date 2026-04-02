@@ -1,0 +1,40 @@
+0 verbose cli /Users/home/.nvm/versions/node/v25.2.1/bin/node /Users/home/.nvm/versions/node/v25.2.1/bin/npm
+1 info using npm@11.6.2
+2 info using node@v25.2.1
+3 silly config load:file:/Users/home/.nvm/versions/node/v25.2.1/lib/node_modules/npm/npmrc
+4 silly config load:file:/Volumes/HD/Developer/Projects/manatee/.npmrc
+5 silly config load:file:/Users/home/.npmrc
+6 silly config load:file:/Users/home/.nvm/versions/node/v25.2.1/etc/npmrc
+7 verbose title npm run dev
+8 verbose argv "run" "dev"
+9 verbose logfile logs-max:10 dir:/Volumes/HD/Developer/Projects/manatee/.cache/_logs/2026-04-02T10_49_14_113Z-
+10 verbose logfile /Volumes/HD/Developer/Projects/manatee/.cache/_logs/2026-04-02T10_49_14_113Z-debug-0.log
+11 silly logfile done cleaning log files
+12 verbose stack JSONParseError: Invalid package.json: JSONParseError: Unexpected token ">" (0x3E), ..."  "node": >=18
+12 verbose stack   },
+12 verbose stack "... is not valid JSON while parsing '{
+12 verbose stack   "name": "manatee",
+12 verbose stack   "version": "1.0'
+12 verbose stack     at parse (/Users/home/.nvm/versions/node/v25.2.1/lib/node_modules/npm/node_modules/@npmcli/package-json/lib/read-package.js:19:21)
+12 verbose stack     at PackageJson.fromJSON (/Users/home/.nvm/versions/node/v25.2.1/lib/node_modules/npm/node_modules/@npmcli/package-json/lib/index.js:162:22)
+12 verbose stack     at PackageJson.load (/Users/home/.nvm/versions/node/v25.2.1/lib/node_modules/npm/node_modules/@npmcli/package-json/lib/index.js:157:17)
+12 verbose stack     at async PackageJson.normalize (/Users/home/.nvm/versions/node/v25.2.1/lib/node_modules/npm/node_modules/@npmcli/package-json/lib/index.js:117:5)
+12 verbose stack     at async #run (/Users/home/.nvm/versions/node/v25.2.1/lib/node_modules/npm/lib/commands/run.js:90:13)
+12 verbose stack     at async RunScript.exec (/Users/home/.nvm/versions/node/v25.2.1/lib/node_modules/npm/lib/commands/run.js:44:7)
+12 verbose stack     at async Npm.exec (/Users/home/.nvm/versions/node/v25.2.1/lib/node_modules/npm/lib/npm.js:208:9)
+12 verbose stack     at async module.exports (/Users/home/.nvm/versions/node/v25.2.1/lib/node_modules/npm/lib/cli/entry.js:67:5)
+13 error code EJSONPARSE
+14 error JSON.parse Invalid package.json: JSONParseError: Unexpected token ">" (0x3E), ..."  "node": >=18
+14 error JSON.parse   },
+14 error JSON.parse "... is not valid JSON while parsing '{
+14 error JSON.parse   "name": "manatee",
+14 error JSON.parse   "version": "1.0'
+15 error JSON.parse Failed to parse JSON data.
+15 error JSON.parse Note: package.json must be actual JSON, not just JavaScript.
+16 verbose cwd /Volumes/HD/Developer/Projects/manatee
+17 verbose os Darwin 25.4.0
+18 verbose node v25.2.1
+19 verbose npm  v11.6.2
+20 verbose exit 1
+21 verbose code 1
+22 error A complete log of this run can be found in: /Volumes/HD/Developer/Projects/manatee/.cache/_logs/2026-04-02T10_49_14_113Z-debug-0.log
