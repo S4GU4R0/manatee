@@ -1,13 +1,16 @@
-import { Diagram, DiagramNode, DiagramEdge, DiagramFlow, NodeType } from './types';
+/**
+ * Manatee DSL Parser
+ * Parses a Mermaid-like syntax into a diagram structure
+ */
 
-interface ParseContext {
-  nodes: Map<string, DiagramNode>;
-  edges: DiagramEdge[];
-  currentDepth: number;
-}
+const DEFAULT_DIAGRAM = `start:start "Begin Your Flow"
+task:process "Do Something Cool"
+end:end "Done!"
 
-export function parseDSL(text: string): Diagram {
-  const ctx: ParseContext = {
+start -> process -> end`;
+
+function parseDSL(text) {
+  const ctx = {
     nodes: new Map(),
     edges: [],
     currentDepth: 0,
@@ -20,8 +23,7 @@ export function parseDSL(text: string): Diagram {
     i = parseLine(lines, i, ctx, 0);
   }
 
-  // Convert to array and return
-  const flow: DiagramFlow = {
+  const flow = {
     nodes: Array.from(ctx.nodes.values()),
     edges: ctx.edges,
   };
@@ -29,12 +31,7 @@ export function parseDSL(text: string): Diagram {
   return { flow };
 }
 
-function parseLine(
-  lines: string[],
-  index: number,
-  ctx: ParseContext,
-  depth: number
-): number {
+function parseLine(lines, index, ctx, depth) {
   if (index >= lines.length) return index;
 
   const line = lines[index].trim();
@@ -57,8 +54,7 @@ function parseLine(
   if (subProcessMatch) {
     const [, , id, label] = subProcessMatch;
     
-    // Create subprocess node
-    const node: DiagramNode = {
+    const node = {
       id,
       type: 'subprocess',
       label,
@@ -68,8 +64,7 @@ function parseLine(
 
     // Check if there's content on the same line or next lines
     if (line.includes('{')) {
-      // Parse nested content
-      const nestedCtx: ParseContext = {
+      const nestedCtx = {
         nodes: new Map(),
         edges: [],
         currentDepth: depth + 1,
@@ -96,7 +91,6 @@ function parseLine(
       if (i < lines.length) {
         const afterBrace = lines[i]?.trim();
         if (afterBrace?.startsWith('->')) {
-          // Parse trailing connections
           const connectionPart = afterBrace.slice(2).trim();
           const targets = parseConnections(connectionPart);
           targets.forEach((target, idx) => {
@@ -181,10 +175,7 @@ function parseLine(
   return index + 1;
 }
 
-function parseNodeWithConnections(
-  line: string,
-  depth: number
-): { node: DiagramNode; connections: string[] } | null {
+function parseNodeWithConnections(line, depth) {
   // Match: type:id "label" -> connections
   // or just: type:id "label"
   const nodeMatch = line.match(
@@ -195,9 +186,9 @@ function parseNodeWithConnections(
     let [, typeRaw, id, label, connectionPart] = nodeMatch;
     
     // Normalize type
-    const type: NodeType = typeRaw === 'sub' ? 'subprocess' : typeRaw as NodeType;
+    const type = typeRaw === 'sub' ? 'subprocess' : typeRaw;
 
-    const node: DiagramNode = {
+    const node = {
       id,
       type,
       label,
@@ -212,9 +203,9 @@ function parseNodeWithConnections(
   return null;
 }
 
-function parseConnections(text: string): string[] {
+function parseConnections(text) {
   // Split by -> but handle edge labels
-  const parts: string[] = [];
+  const parts = [];
   let current = '';
   let inBrackets = false;
   let inQuotes = false;
@@ -258,10 +249,10 @@ function parseConnections(text: string): string[] {
   return parts.filter(Boolean);
 }
 
-export function serializeToDSL(diagram: Diagram): string {
-  const lines: string[] = ['// BPMN Diagram', ''];
+function serializeToDSL(diagram) {
+  const lines = ['// BPMN Diagram', ''];
 
-  const serializeFlow = (flow: DiagramFlow, depth: number = 0): void => {
+  const serializeFlow = (flow, depth = 0) => {
     const indent = '  '.repeat(depth);
 
     // Serialize nodes
@@ -287,7 +278,7 @@ export function serializeToDSL(diagram: Diagram): string {
       }
     });
 
-    // Serialize standalone edges (edges from nodes not in this flow)
+    // Serialize standalone edges
     flow.edges.forEach((edge) => {
       const fromExists = flow.nodes.some((n) => n.id === edge.from);
       const toExists = flow.nodes.some((n) => n.id === edge.to);

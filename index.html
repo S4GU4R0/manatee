@@ -1,0 +1,200 @@
+/<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Manatee — BPMN Diagrams, the chill way</title>
+  
+  <!-- Pico CSS -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+  
+  <!-- Custom styles -->
+  <link rel="stylesheet" href="src/styles.css">
+  
+  <!-- Icon -->
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦭</text></svg>">
+</head>
+<body>
+  <main class="container-fluid">
+    <!-- Header -->
+    <header class="manatee-header">
+      <nav>
+        <ul>
+          <li>
+            <div class="logo-container">
+              <span class="logo-icon">🦭</span>
+              <span class="logo-text">Manatee</span>
+            </div>
+            <div>
+              <span class="tagline">BPMN diagrams, the chill way</span>
+            </div>
+          </li>
+        </ul>
+        <ul>
+          <li>
+            <button class="outline" onclick="importFile()">📂 Import</button>
+          </li>
+          <li>
+            <button class="outline" onclick="exportFile()">💾 Export</button>
+          </li>
+          <li>
+            <button class="outline" onclick="shareLink()">🔗 Share</button>
+          </li>
+          <li>
+            <button class="secondary" onclick="toggleHelp()">❓ Help</button>
+          </li>
+        </ul>
+      </nav>
+    </header>
+
+    <!-- Main content -->
+    <div class="editor-layout">
+      <!-- Editor pane -->
+      <section class="editor-pane">
+        <nav aria-label="breadcrumb" class="pane-header">
+          <ul>
+            <li><span class="pane-title">🌊 DSL Code</span></li>
+          </ul>
+        </nav>
+        <textarea 
+          id="editor" 
+          placeholder="// Start your diagram here...&#10;start:start &quot;Begin here&quot;&#10;task:process &quot;Do something&quot;&#10;end:end &quot;Done&quot;&#10;&#10;start -> process -> end"
+          spellcheck="false"
+        ></textarea>
+      </section>
+
+      <!-- Diagram pane -->
+      <section class="diagram-pane">
+        <nav aria-label="breadcrumb" class="pane-header">
+          <ul>
+            <li><span class="pane-title">📊 Diagram</span></li>
+            <li id="node-count" class="dim">0 nodes, 0 edges</li>
+          </ul>
+        </nav>
+        <div class="diagram-container">
+          <svg id="diagram"></svg>
+          <div class="zoom-controls">
+            <button onclick="zoomIn()" title="Zoom in">+</button>
+            <button onclick="zoomOut()" title="Zoom out">−</button>
+            <button onclick="resetZoom()" title="Reset view">⟲</button>
+          </div>
+          <div class="zoom-indicator">
+            <span id="zoom-level">100%</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Mobile bottom navigation -->
+    <nav class="mobile-nav">
+      <button class="view-btn" data-mode="code" onclick="setViewMode('code')">
+        🌊 Code
+      </button>
+      <button class="view-btn" data-mode="diagram" onclick="setViewMode('diagram')">
+        📊 Diagram
+      </button>
+    </nav>
+  </main>
+
+  <!-- Help modal -->
+  <dialog id="help-modal">
+    <article>
+      <header>
+        <button aria-label="Close" rel="prev" onclick="toggleHelp()"></button>
+        <h2>🦭 Welcome to Manatee!</h2>
+      </header>
+      
+      <p>Create beautiful BPMN diagrams with a simple, chill DSL. Works offline, no account needed.</p>
+      
+      <h3>🌊 Basic Syntax</h3>
+      <pre><code>// Define nodes: type:id "Label"
+start:start "Begin Here"
+task:process "Do Something"
+end:end "All Done"
+
+// Connect them: from -> to
+start -> process -> end</code></pre>
+
+      <h3>🎨 Node Types</h3>
+      <ul>
+        <li><code>start</code> — Start event (green circle)</li>
+        <li><code>end</code> — End event (red circle)</li>
+        <li><code>task</code> — Activity (rounded rectangle)</li>
+        <li><code>gateway</code> — Decision (diamond)</li>
+        <li><code>sub</code> or <code>subprocess</code> — Expandable subprocess</li>
+        <li><code>event</code> — Intermediate event</li>
+      </ul>
+
+      <h3>💨 Decision Labels</h3>
+      <pre><code>gateway:check "Is it good?"
+check -> yesPath [label: "Yes"]
+check -> noPath [label: "No"]</code></pre>
+
+      <h3>📦 Subprocesses</h3>
+      <pre><code>sub:checkout "Checkout Flow" {
+  start:begin "Start"
+  task:pay "Pay"
+  end:done "Done"
+  
+  begin -> pay -> done
+}</code></pre>
+      <p><strong>+</strong> to expand inline, <strong>⤢</strong> to zoom in!</p>
+
+      <h3>🔗 Sharing</h3>
+      <p>Hit the Share button to copy a URL with your diagram embedded. Send it to anyone!</p>
+
+      <footer>
+        <small>Made with love by the sea • Manatee v2.0</small>
+      </footer>
+    </article>
+  </dialog>
+
+  <!-- Subprocess modal -->
+  <dialog id="subprocess-modal" class="subprocess-modal">
+    <article class="modal-article">
+      <header class="modal-header">
+        <div class="modal-title-row">
+          <span class="modal-icon">📦</span>
+          <h3 id="modal-title">Subprocess</h3>
+        </div>
+        <button aria-label="Close" rel="prev" onclick="closeModal()"></button>
+      </header>
+      
+      <div class="modal-container">
+        <svg id="modal-diagram"></svg>
+        
+        <div class="modal-zoom-controls">
+          <button onclick="modalZoomIn()" title="Zoom in">+</button>
+          <button onclick="modalZoomOut()" title="Zoom out">−</button>
+          <button onclick="modalReset()" title="Reset view">⟲</button>
+        </div>
+        
+        <div class="modal-zoom-indicator">
+          <span id="modal-zoom-level">100%</span>
+        </div>
+      </div>
+    </article>
+  </dialog>
+
+  <!-- Toast notification -->
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Hidden file input -->
+  <input type="file" id="file-input" accept=".manatee,.txt" style="display:none">
+
+  <!-- Scripts -->
+  <script src="src/parser.js"></script>
+  <script src="src/layout.js"></script>
+  <script src="src/renderer.js"></script>
+  <script src="src/app.js"></script>
+  
+  <!-- Service Worker -->
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('src/sw.js')
+        .then(() => console.log('SW registered'))
+        .catch(console.error);
+    }
+  </script>
+</body>
+</html>

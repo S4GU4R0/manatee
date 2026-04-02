@@ -1,0 +1,468 @@
+/** 
+ * Manatee Styles 
+ * Pico CSS customizations with subprocess modals and mobile nav
+ */
+
+:root {
+  --manatee-teal: #14b8a6;
+  --manatee-teal-dark: #0d9488;
+  --manatee-blue: #0ea5e9;
+  --manatee-purple: #6366f1;
+  --pico-font-size: 16px;
+}
+
+/* Animation */
+@keyframes gentle-bob {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  25% { transform: translateY(-3px) rotate(2deg); }
+  50% { transform: translateY(-5px) rotate(0deg); }
+  75% { transform: translateY(-3px) rotate(-2deg); }
+}
+
+/* Header */
+.manatee-header {
+  margin-bottom: 1rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--pico-muted-border-color);
+}
+
+.logo-container {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.logo-icon {
+  font-size: 1.75rem;
+  animation: gentle-bob 6s ease-in-out infinite;
+  display: inline-block;
+}
+
+.logo-text {
+  font-size: 1.5rem;
+  font-weight: 700;
+  background: linear-gradient(135deg, var(--manatee-teal) 0%, var(--manatee-blue) 50%, var(--manatee-purple) 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.tagline {
+  font-size: 0.875rem;
+  color: var(--pico-muted-color);
+  margin-left: 0.5rem;
+}
+
+/* Layout */
+.editor-layout {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  height: calc(100vh - 140px);
+}
+
+.editor-layout.mobile {
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr;
+}
+
+/* Pane styling */
+.editor-pane,
+.diagram-pane {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--pico-border-radius);
+  overflow: hidden;
+  border: 1px solid var(--pico-muted-border-color);
+  background: var(--pico-background-color);
+}
+
+.pane-header {
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--pico-muted-border-color);
+  background: var(--pico-muted-border-color);
+}
+
+.pane-title {
+  font-weight: 500;
+  font-size: 0.875rem;
+}
+
+.dim {
+  color: var(--pico-muted-color);
+  font-size: 0.75rem;
+}
+
+/* Editor */
+#editor {
+  flex: 1;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  resize: none;
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Consolas, monospace;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  background: var(--pico-background-color);
+  box-shadow: none;
+  padding: 1rem;
+}
+
+#editor:focus {
+  box-shadow: none;
+  outline: none;
+}
+
+/* Diagram */
+.diagram-container {
+  flex: 1;
+  position: relative;
+  background: var(--pico-muted-border-color);
+  overflow: hidden;
+}
+
+#diagram {
+  cursor: grab;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+#diagram:active {
+  cursor: grabbing;
+}
+
+/* Diagram nodes */
+.diagram-node {
+  cursor: pointer;
+}
+
+.diagram-node:hover > rect:not(.subprocess-btn rect),
+.diagram-node:hover > circle,
+.diagram-node:hover > polygon,
+.diagram-node:hover > path {
+  stroke-width: 3;
+}
+
+.node-label {
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Subprocess buttons */
+.subprocess-btn {
+  transition: transform 0.1s ease;
+}
+
+.subprocess-btn:hover {
+  transform: scale(1.05);
+}
+
+.subprocess-btn:active {
+  transform: scale(0.95);
+}
+
+/* Zoom controls */
+.zoom-controls {
+  position: absolute;
+  bottom: 1rem;
+  right: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  z-index: 10;
+}
+
+.zoom-controls button,
+.modal-zoom-controls button {
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.25rem;
+  font-weight: 300;
+  background: var(--pico-background-color);
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+  color: var(--pico-color);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.zoom-controls button:hover,
+.modal-zoom-controls button:hover {
+  background: var(--pico-muted-border-color);
+  border-color: var(--pico-muted-color);
+}
+
+.zoom-indicator,
+.modal-zoom-indicator {
+  position: absolute;
+  bottom: 1rem;
+  left: 1rem;
+  padding: 0.25rem 0.75rem;
+  background: var(--pico-background-color);
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+  font-size: 0.75rem;
+  color: var(--pico-muted-color);
+  z-index: 10;
+}
+
+/* Mobile nav */
+.mobile-nav {
+  display: none;
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 60px;
+  background: var(--pico-background-color);
+  border-top: 1px solid var(--pico-muted-border-color);
+  padding: 0.5rem;
+  z-index: 100;
+  justify-content: center;
+  gap: 2rem;
+}
+
+.mobile-nav .view-btn {
+  flex: 1;
+  max-width: 140px;
+  background: transparent;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+  padding: 0.5rem 1rem;
+  color: var(--pico-muted-color);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.mobile-nav .view-btn.active {
+  background: var(--pico-primary-background);
+  color: var(--pico-primary-inverse);
+  border-color: var(--pico-primary-background);
+}
+
+/* Help modal */
+dialog article {
+  max-width: 650px;
+  max-height: 85vh;
+  overflow-y: auto;
+}
+
+dialog h3 {
+  margin-top: 1.5rem;
+  margin-bottom: 0.75rem;
+  font-size: 1.1rem;
+}
+
+dialog code {
+  font-size: 0.85rem;
+  background: var(--pico-muted-border-color);
+  padding: 0.125rem 0.375rem;
+  border-radius: 3px;
+}
+
+dialog pre {
+  background: var(--pico-muted-border-color);
+  padding: 1rem;
+  border-radius: var(--pico-border-radius);
+  overflow-x: auto;
+}
+
+dialog pre code {
+  background: none;
+  padding: 0;
+}
+
+dialog li code {
+  background: var(--pico-muted-border-color);
+}
+
+/* Subprocess modal */
+.subprocess-modal dialog::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.subprocess-modal article {
+  max-width: 900px;
+  max-height: 90vh;
+  width: 90%;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 1rem 1.5rem;
+  border-bottom: 1px solid var(--pico-muted-border-color);
+  flex-shrink: 0;
+}
+
+.modal-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.modal-icon {
+  font-size: 1.25rem;
+}
+
+.modal-header h3 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.modal-container {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  min-height: 400px;
+  background: var(--pico-muted-border-color);
+}
+
+#modal-diagram {
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  display: block;
+}
+
+#modal-diagram:active {
+  cursor: grabbing;
+}
+
+.modal-zoom-controls {
+  position: absolute;
+  bottom: 1rem;
+  right: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  z-index: 10;
+}
+
+.modal-zoom-indicator {
+  position: absolute;
+  bottom: 1rem;
+  left: 1rem;
+  padding: 0.25rem 0.75rem;
+  background: var(--pico-background-color);
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+  font-size: 0.75rem;
+  color: var(--pico-muted-color);
+  z-index: 10;
+}
+
+/* Toast */
+#toast {
+  position: fixed;
+  bottom: 2rem;
+  left: 50%;
+  transform: translateX(-50%) translateY(100px);
+  padding: 0.875rem 1.75rem;
+  background: var(--pico-primary-background);
+  color: var(--pico-primary-inverse);
+  border-radius: var(--pico-border-radius);
+  font-size: 0.875rem;
+  opacity: 0;
+  transition: all 0.3s ease;
+  z-index: 1000;
+}
+
+#toast.show {
+  transform: translateX(-50%) translateY(0);
+  opacity: 1;
+}
+
+#toast.error {
+  background: #dc2626;
+}
+
+/* Dark mode adjustments */
+[data-theme="dark"] .diagram-container,
+[data-theme="dark"] .modal-container {
+  background: #1a1a1a;
+}
+
+[data-theme="dark"] #diagram,
+[data-theme="dark"] #modal-diagram {
+  background: #1a1a1a;
+}
+
+/* Mobile adjustments */
+@media (max-width: 768px) {
+  .manatee-header nav {
+    flex-direction: column;
+    gap: 1rem;
+    padding: 1rem;
+  }
+  
+  .manatee-header nav ul:first-child {
+    justify-content: center;
+  }
+  
+  .manatee-header nav ul:last-child {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  
+  .editor-layout {
+    height: calc(100vh - 220px);
+  }
+  
+  .mobile-nav {
+    display: flex;
+  }
+  
+  main.container-fluid {
+    padding-bottom: 80px;
+  }
+  
+  .subprocess-modal article {
+    width: 95%;
+    max-height: 95vh;
+  }
+  
+  .modal-container {
+    min-height: 300px;
+  }
+}
+
+/* Print styles */
+@media print {
+  .manatee-header,
+  .mobile-nav,
+  .pane-header,
+  .zoom-controls,
+  .zoom-indicator {
+    display: none !important;
+  }
+  
+  .editor-layout {
+    display: block;
+    height: auto;
+  }
+  
+  .editor-pane {
+    display: none !important;
+  }
+  
+  .diagram-pane {
+    width: 100% !important;
+    height: auto;
+    border: none;
+    page-break-inside: avoid;
+  }
+  
+  #diagram {
+    height: 100vh;
+  }
+}
