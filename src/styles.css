@@ -55,13 +55,16 @@
 
 /* Layout */
 .editor-layout {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1rem;
+  display: flex;
+  flex-direction: row;
   height: calc(100vh - 140px);
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
 }
 
 .editor-layout.mobile {
+  display: grid;
   grid-template-columns: 1fr;
   grid-template-rows: 1fr;
 }
@@ -73,8 +76,58 @@
   flex-direction: column;
   border-radius: var(--pico-border-radius);
   overflow: hidden;
-  border: 1px solid var(--pico-muted-border-color);
+  min-width: 200px;
   background: var(--pico-background-color);
+  flex: 1;
+}
+
+.editor-pane {
+  border-top-right-radius: 0px;
+  border-bottom-right-radius: 0px;
+}
+.diagram-pane {
+  border-top-left-radius: 0px;
+  border-bottom-left-radius: 0px;
+}
+
+/* Resizer / Splitter Grip */
+.resizer {
+  width: 12px;
+  background: var(--pico-muted-border-color);
+  border-left: 1px solid var(--pico-muted-border-color);
+  border-right: 1px solid var(--pico-muted-border-color);
+  cursor: col-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  transition: background 0.15s ease;
+  z-index: 5;
+  flex-shrink: 0;
+}
+
+.resizer:hover {
+  background: var(--pico-primary-background);
+}
+
+.resizer.resizing {
+  background: var(--pico-primary-background);
+  cursor: col-resize;
+}
+
+.resizer-grip {
+  color: var(--pico-muted-color);
+  font-size: 10px;
+  letter-spacing: -2px;
+  opacity: 0.6;
+  pointer-events: none;
+  user-select: none;
+}
+
+.resizer:hover .resizer-grip,
+.resizer.resizing .resizer-grip {
+  color: var(--pico-primary-inverse);
+  opacity: 1;
 }
 
 .pane-header {
@@ -135,6 +188,12 @@
 /* Diagram nodes */
 .diagram-node {
   cursor: pointer;
+  outline: none;
+}
+
+.diagram-node:focus {
+  outline: 2px solid var(--manatee-blue);
+  outline-offset: 2px;
 }
 
 .diagram-node:hover > rect:not(.subprocess-btn rect),
@@ -386,6 +445,95 @@ dialog li code {
   background: #dc2626;
 }
 
+/* Command palette */
+.command-palette-article {
+  max-width: 600px;
+  max-height: 70vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.command-search {
+  padding: 0.5rem 0;
+  margin-bottom: 0.5rem;
+}
+
+#command-search {
+  width: 100%;
+  padding: 0.75rem 1rem;
+  font-size: 1rem;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+  background: var(--pico-background-color);
+  color: var(--pico-color);
+}
+
+#command-search:focus {
+  outline: none;
+  border-color: var(--manatee-blue);
+  box-shadow: 0 0 0 2px rgba(14, 165, 233, 0.2);
+}
+
+.command-list {
+  flex: 1;
+  overflow-y: auto;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+  max-height: 400px;
+}
+
+.command-item {
+  padding: 0.75rem 1rem;
+  cursor: pointer;
+  border-bottom: 1px solid var(--pico-muted-border-color);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+
+.command-item:last-child {
+  border-bottom: none;
+}
+
+.command-item:hover:not(.selected) {
+  background: var(--pico-muted-border-color);
+}
+
+.command-item.selected {
+  background: var(--manatee-blue);
+  color: white;
+  font-weight: 500;
+}
+
+.command-item.selected .command-shortcut {
+  background: rgba(255, 255, 255, 0.25);
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.command-name {
+  font-weight: 500;
+  flex: 1;
+}
+
+.command-shortcut {
+  font-size: 0.8rem;
+  color: var(--pico-muted-color);
+  background: var(--pico-muted-border-color);
+  padding: 0.25rem 0.5rem;
+  border-radius: 3px;
+  font-family: 'SF Mono', Monaco, 'Cascadia Mono', monospace;
+}
+
+.command-footer {
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--pico-muted-border-color);
+  text-align: center;
+  color: var(--pico-muted-color);
+  font-size: 0.8rem;
+}
+
 /* Dark mode adjustments */
 [data-theme="dark"] .diagram-container,
 [data-theme="dark"] .modal-container {
@@ -415,7 +563,14 @@ dialog li code {
   }
   
   .editor-layout {
+    display: grid;
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr;
     height: calc(100vh - 220px);
+  }
+  
+  .resizer {
+    display: none;
   }
   
   .mobile-nav {
@@ -442,12 +597,14 @@ dialog li code {
   .mobile-nav,
   .pane-header,
   .zoom-controls,
-  .zoom-indicator {
+  .zoom-indicator,
+  .resizer {
     display: none !important;
   }
   
   .editor-layout {
-    display: block;
+    display: grid !important;
+    grid-template-columns: 1fr;
     height: auto;
   }
   
@@ -457,6 +614,7 @@ dialog li code {
   
   .diagram-pane {
     width: 100% !important;
+    flex: none !important;
     height: auto;
     border: none;
     page-break-inside: avoid;

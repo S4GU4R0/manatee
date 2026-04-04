@@ -4,10 +4,13 @@
  */
 
 const DEFAULT_DIAGRAM = `start:start "Begin Your Flow"
-task:process "Do Something Cool"
+task:process "Do Something Interesting"
+sub:sub1 "Checkout Process" {
+  task:inner "Handle Payment"
+}
 end:end "Done!"
 
-start -> process -> end`;
+start -> process -> sub1 -> end`;
 
 function parseDSL(text) {
   const ctx = {

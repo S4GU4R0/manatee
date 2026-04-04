@@ -79,6 +79,9 @@ function init() {
   // Event listeners
   editor.addEventListener('input', handleEditorInput);
   
+  // Setup resizer
+  setupResizer();
+  
   // Diagram pan/zoom
   const container = document.querySelector('.diagram-container');
   container.addEventListener('mousedown', handleMouseDown);
@@ -102,6 +105,25 @@ function init() {
     modalContainer.addEventListener('mousemove', handleModalMouseMove);
     modalContainer.addEventListener('mouseup', handleModalMouseUp);
     modalContainer.addEventListener('wheel', handleModalWheel, { passive: false });
+  }
+
+  // Keyboard shortcuts
+  document.addEventListener('keydown', handleKeyDown);
+
+  // Command palette
+  const commandSearch = document.getElementById('command-search');
+  if (commandSearch) {
+    commandSearch.addEventListener('input', (e) => {
+      filterCommands(e.target.value);
+    });
+  }
+  
+  const commandPalette = document.getElementById('command-palette');
+  if (commandPalette) {
+    commandPalette.addEventListener('close', () => {
+      commandPaletteOpen = false;
+      selectedCommandIndex = 0;
+    });
   }
 
   // Initial render
@@ -249,6 +271,152 @@ function applyModalTransform() {
     modalGroup.style.transform = `translate(${modalPanX}px, ${modalPanY}px) scale(${modalZoomLevel})`;
     modalGroup.style.transformOrigin = '0 0';
     document.getElementById('modal-zoom-level').textContent = `${Math.round(modalZoomLevel * 100)}%`;
+  }
+}
+
+// Command palette
+const COMMANDS = [
+  { name: 'Open Command Palette', action: toggleCommandPalette, shortcut: 'Ctrl/Cmd + K' },
+  { name: 'Zoom In', action: zoomIn, shortcut: 'Ctrl/Cmd + +' },
+  { name: 'Zoom Out', action: zoomOut, shortcut: 'Ctrl/Cmd + -' },
+  { name: 'Reset Zoom', action: resetZoom, shortcut: 'Ctrl/Cmd + 0' },
+  { name: 'Fit to View', action: fitToView, shortcut: 'Ctrl/Cmd + F' },
+  { name: 'Show Help', action: toggleHelp, shortcut: '❓ Help button' },
+  { name: 'Import File', action: importFile, shortcut: '📂 Import button' },
+  { name: 'Export File', action: exportFile, shortcut: '💾 Export button' },
+  { name: 'Share Link', action: shareLink, shortcut: '🔗 Share button' },
+  { name: 'Focus Editor', action: () => document.getElementById('editor')?.focus(), shortcut: 'Click editor' },
+  { name: 'Toggle Split/Code View', action: () => setViewMode(viewMode === 'split' ? 'code' : 'split'), shortcut: 'Mobile buttons' },
+];
+
+let commandPaletteOpen = false;
+let selectedCommandIndex = 0;
+let filteredCommands = [...COMMANDS];
+
+function toggleCommandPalette() {
+  const palette = document.getElementById('command-palette');
+  if (!palette) return;
+  
+  if (palette.open) {
+    palette.close();
+    commandPaletteOpen = false;
+    selectedCommandIndex = 0;
+  } else {
+    palette.showModal();
+    commandPaletteOpen = true;
+    filteredCommands = [...COMMANDS];
+    selectedCommandIndex = 0;
+    updateCommandList();
+    const searchInput = document.getElementById('command-search');
+    if (searchInput) {
+      searchInput.value = '';
+      searchInput.focus();
+      searchInput.select();
+    }
+  }
+}
+
+function updateCommandList() {
+  const list = document.getElementById('command-list');
+  if (!list) return;
+  
+  list.innerHTML = '';
+  
+  filteredCommands.forEach((cmd, index) => {
+    const item = document.createElement('div');
+    item.className = `command-item ${index === selectedCommandIndex ? 'selected' : ''}`;
+    item.innerHTML = `
+      <div class="command-name">${cmd.name}</div>
+      <div class="command-shortcut">${cmd.shortcut}</div>
+    `;
+    item.addEventListener('click', () => executeCommand(cmd));
+    list.appendChild(item);
+  });
+}
+
+function filterCommands(searchTerm) {
+  const term = searchTerm.toLowerCase().trim();
+  if (!term) {
+    filteredCommands = [...COMMANDS];
+  } else {
+    filteredCommands = COMMANDS.filter(cmd => 
+      cmd.name.toLowerCase().includes(term) || 
+      cmd.shortcut.toLowerCase().includes(term)
+    );
+  }
+  selectedCommandIndex = Math.min(selectedCommandIndex, filteredCommands.length - 1);
+  if (selectedCommandIndex < 0) selectedCommandIndex = 0;
+  updateCommandList();
+}
+
+function executeCommand(cmd) {
+  toggleCommandPalette();
+  cmd.action();
+}
+
+function handleCommandPaletteKeyDown(e) {
+  if (!commandPaletteOpen) return;
+  
+  const searchInput = document.getElementById('command-search');
+  
+  // Escape closes palette (or clears search if there's text)
+  if (e.key === 'Escape') {
+    if (searchInput && searchInput.value.trim() !== '') {
+      searchInput.value = '';
+      filterCommands('');
+    } else {
+      toggleCommandPalette();
+    }
+    e.preventDefault();
+    return;
+  }
+  
+  // Handle arrow navigation regardless of focus within palette
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    // Ensure search input is focused for typing
+    if (searchInput && document.activeElement !== searchInput) {
+      searchInput.focus();
+    }
+    if (filteredCommands.length === 0) return;
+    
+    if (e.key === 'ArrowDown') {
+      selectedCommandIndex = (selectedCommandIndex + 1) % filteredCommands.length;
+    } else {
+      selectedCommandIndex = (selectedCommandIndex - 1 + filteredCommands.length) % filteredCommands.length;
+    }
+    updateCommandList();
+    const selectedItem = document.querySelector('.command-item.selected');
+    if (selectedItem) {
+      selectedItem.scrollIntoView({ block: 'nearest' });
+    }
+    return;
+  }
+  
+  // Enter executes selected command
+  if (e.key === 'Enter' && filteredCommands.length > 0) {
+    e.preventDefault();
+    executeCommand(filteredCommands[selectedCommandIndex]);
+    return;
+  }
+  
+  // If palette is open but search not focused, focus search on typing
+  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (searchInput) {
+      if (document.activeElement !== searchInput) {
+        searchInput.focus();
+        // If the input already has text, don't append - replace? Actually we want to start new search.
+        // But typical behavior: typing while list focused starts new search.
+        // Let's clear if the search input is not focused
+        searchInput.value = e.key;
+        filterCommands(e.key);
+      } else {
+        // Already focused, let the input handle it naturally (default behavior)
+        // We'll still filter on input event via listener
+        return;
+      }
+      e.preventDefault();
+    }
   }
 }
 
@@ -450,6 +618,198 @@ function resetZoom() {
   panX = 0;
   panY = 0;
   applyTransform();
+}
+
+function fitToView() {
+  if (!window.currentLayout) return;
+  
+  const diagramContainer = document.querySelector('.diagram-container');
+  if (!diagramContainer) return;
+  
+  const containerWidth = diagramContainer.clientWidth;
+  const containerHeight = diagramContainer.clientHeight;
+  const bounds = window.currentLayout.bounds;
+  
+  // Add padding (60px on each side, matching renderer's padding)
+  const padding = 60;
+  const contentWidth = bounds.width + padding * 2;
+  const contentHeight = bounds.height + padding * 2;
+  
+  // Calculate zoom to fit container
+  const zoomX = containerWidth / contentWidth;
+  const zoomY = containerHeight / contentHeight;
+  const zoom = Math.min(zoomX, zoomY, 1); // Don't zoom in more than 100%
+  
+  // Center the diagram
+  zoomLevel = Math.max(zoom, 0.25); // Minimum zoom 25%
+  panX = (containerWidth - contentWidth * zoomLevel) / 2;
+  panY = (containerHeight - contentHeight * zoomLevel) / 2;
+  
+  applyTransform();
+}
+
+function handleKeyDown(e) {
+  const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
+  const cmdKey = isMac ? e.metaKey : e.ctrlKey;
+  
+  // Command palette toggle (Cmd/Ctrl+K) - works even from input/textarea
+  if (cmdKey && e.key === 'k') {
+    e.preventDefault();
+    toggleCommandPalette();
+    return;
+  }
+  
+  // If command palette is open, let it handle keys - works even from input/textarea
+  if (commandPaletteOpen) {
+    handleCommandPaletteKeyDown(e);
+    return;
+  }
+  
+  // Only handle other shortcuts if not in text input/textarea
+  if (e.target.matches('input, textarea, [contenteditable="true"]')) return;
+  
+  // Zoom shortcuts
+  if (cmdKey) {
+    switch (e.key) {
+      case '=':
+      case '+':
+        e.preventDefault();
+        zoomIn();
+        break;
+      case '-':
+      case '_':
+        e.preventDefault();
+        zoomOut();
+        break;
+      case '0':
+        e.preventDefault();
+        resetZoom();
+        break;
+      case 'f':
+      case 'F':
+        e.preventDefault();
+        fitToView();
+        break;
+    }
+  }
+  
+  // Arrow key panning (when diagram is visible)
+  if (viewMode !== 'code' && !cmdKey && !e.altKey && !e.shiftKey) {
+    const panAmount = 30;
+    switch (e.key) {
+      case 'ArrowUp':
+        e.preventDefault();
+        panY += panAmount;
+        applyTransform();
+        break;
+      case 'ArrowDown':
+        e.preventDefault();
+        panY -= panAmount;
+        applyTransform();
+        break;
+      case 'ArrowLeft':
+        e.preventDefault();
+        panX += panAmount;
+        applyTransform();
+        break;
+      case 'ArrowRight':
+        e.preventDefault();
+        panX -= panAmount;
+        applyTransform();
+        break;
+    }
+  }
+}
+
+// Resizer functionality
+function setupResizer() {
+  const resizer = document.getElementById('resizer');
+  const editorPane = document.getElementById('editor-pane');
+  const diagramPane = document.getElementById('diagram-pane');
+  const container = document.getElementById('editor-layout');
+  
+  if (!resizer || !editorPane || !diagramPane || !container) return;
+
+  let isResizing = false;
+  let startX;
+  let startEditorWidth;
+  let startDiagramWidth;
+
+  resizer.addEventListener('mousedown', (e) => {
+    if (viewMode !== 'split' || isMobile) return;
+    isResizing = true;
+    startX = e.clientX;
+    startEditorWidth = editorPane.offsetWidth;
+    startDiagramWidth = diagramPane.offsetWidth;
+    resizer.classList.add('resizing');
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+  });
+
+  function handleResize(e) {
+    if (!isResizing) return;
+    
+    const deltaX = e.clientX - startX;
+    const newEditorWidth = startEditorWidth + deltaX;
+    const newDiagramWidth = startDiagramWidth - deltaX;
+    
+    // Enforce minimum widths (200px)
+    const containerWidth = container.offsetWidth - 12; // minus resizer width
+    const minWidth = 200;
+    const maxWidth = containerWidth - minWidth;
+    
+    const clampedEditorWidth = Math.max(minWidth, Math.min(newEditorWidth, maxWidth));
+    const ratio = clampedEditorWidth / containerWidth;
+    
+    editorPane.style.flex = `0 0 ${ratio * 100}%`;
+    diagramPane.style.flex = `0 0 ${(1 - ratio) * 100}%`;
+  }
+
+  function stopResize() {
+    if (!isResizing) return;
+    isResizing = false;
+    resizer.classList.remove('resizing');
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  }
+
+  document.addEventListener('mousemove', handleResize);
+  document.addEventListener('mouseup', stopResize);
+
+  // Touch support for resizer
+  resizer.addEventListener('touchstart', (e) => {
+    if (viewMode !== 'split' || isMobile) return;
+    isResizing = true;
+    startX = e.touches[0].clientX;
+    startEditorWidth = editorPane.offsetWidth;
+    startDiagramWidth = diagramPane.offsetWidth;
+    resizer.classList.add('resizing');
+  }, { passive: true });
+
+  function handleTouchResize(e) {
+    if (!isResizing) return;
+    
+    const deltaX = e.touches[0].clientX - startX;
+    const newEditorWidth = startEditorWidth + deltaX;
+    const containerWidth = container.offsetWidth - 12;
+    const minWidth = 200;
+    const maxWidth = containerWidth - minWidth;
+    
+    const clampedEditorWidth = Math.max(minWidth, Math.min(newEditorWidth, maxWidth));
+    const ratio = clampedEditorWidth / containerWidth;
+    
+    editorPane.style.flex = `0 0 ${ratio * 100}%`;
+    diagramPane.style.flex = `0 0 ${(1 - ratio) * 100}%`;
+  }
+
+  function stopTouchResize() {
+    if (!isResizing) return;
+    isResizing = false;
+    resizer.classList.remove('resizing');
+  }
+
+  document.addEventListener('touchmove', handleTouchResize, { passive: true });
+  document.addEventListener('touchend', stopTouchResize);
 }
 
 // Start

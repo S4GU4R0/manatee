@@ -39,6 +39,81 @@ function setSubprocessCallbacks(toggleFn, modalFn) {
   onOpenSubprocessModalCallback = modalFn;
 }
 
+function wrapLabel(label, maxWidth, fontSize = 11, maxLines = 2) {
+  // Approximate width per character (px) for the given font size
+  const charWidth = fontSize * 0.6; // Rough estimate based on 6.6px for 11px font
+  const maxCharsPerLine = Math.floor(maxWidth / charWidth);
+  
+  if (label.length <= maxCharsPerLine) {
+    return [label];
+  }
+  
+  const words = label.split(' ');
+  const lines = [];
+  let currentLine = '';
+  
+  for (const word of words) {
+    const testLine = currentLine ? currentLine + ' ' + word : word;
+    if (testLine.length <= maxCharsPerLine) {
+      currentLine = testLine;
+    } else {
+      if (currentLine) {
+        lines.push(currentLine);
+      }
+      // If a single word is longer than maxCharsPerLine, break it
+      if (word.length > maxCharsPerLine) {
+        const chunks = [];
+        for (let i = 0; i < word.length; i += maxCharsPerLine) {
+          chunks.push(word.slice(i, i + maxCharsPerLine));
+        }
+        // First chunk goes to current line, rest as new lines
+        lines.push(chunks[0]);
+        for (let j = 1; j < chunks.length; j++) {
+          lines.push(chunks[j]);
+        }
+        currentLine = '';
+      } else {
+        currentLine = word;
+      }
+    }
+  }
+  
+  if (currentLine) {
+    lines.push(currentLine);
+  }
+  
+  // Limit to maxLines
+  if (lines.length > maxLines) {
+    const lastLine = lines[maxLines - 1];
+    const truncated = lastLine.slice(0, Math.max(1, maxCharsPerLine - 1)) + '…';
+    return lines.slice(0, maxLines - 1).concat(truncated);
+  }
+  
+  return lines;
+}
+
+function createMultilineText(x, y, lines, fontSize, fill, fontWeight = 500, lineHeight = 1.2) {
+  const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  const lineHeightPx = fontSize * lineHeight;
+  const totalHeight = lines.length * lineHeightPx;
+  const startY = y - totalHeight / 2 + fontSize * 0.4; // Adjust vertical centering
+  
+  lines.forEach((line, i) => {
+    const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    text.setAttribute('x', x);
+    text.setAttribute('y', startY + i * lineHeightPx);
+    text.setAttribute('text-anchor', 'middle');
+    text.setAttribute('font-size', fontSize);
+    text.setAttribute('font-weight', fontWeight);
+    text.setAttribute('fill', fill);
+    text.setAttribute('font-family', 'system-ui, sans-serif');
+    text.textContent = line;
+    g.appendChild(text);
+  });
+  
+  return g;
+}
+
 function renderDiagram(flow, svg, options = {}) {
   const svgElement = typeof svg === 'string' ? document.getElementById(svg) : svg;
   if (!svgElement) return;
@@ -127,6 +202,9 @@ function createNodeElement(node, parentFlow, isModal = false) {
   const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
   g.setAttribute('class', 'diagram-node');
   g.setAttribute('data-node-id', node.id);
+  g.setAttribute('tabindex', '0');
+  g.setAttribute('role', 'button');
+  g.setAttribute('aria-label', `${node.type} node: ${node.label}`);
   
   const colors = NODE_COLORS[node.type] || NODE_COLORS.task;
   const strokeWidth = STROKE_WIDTHS[node.type] || 1.5;
@@ -304,30 +382,29 @@ function createNodeElement(node, parentFlow, isModal = false) {
 
   // Add label
   if (node.type !== 'subprocess') {
-    const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-    text.setAttribute('x', cx);
-    text.setAttribute('y', cy + 1);
-    text.setAttribute('text-anchor', 'middle');
-    text.setAttribute('dominant-baseline', 'middle');
-    text.setAttribute('font-size', node.type === 'gateway' ? 10 : 11);
-    text.setAttribute('font-weight', 500);
-    text.setAttribute('fill', colors.text);
-    text.setAttribute('font-family', 'system-ui, sans-serif');
-    text.setAttribute('class', 'node-label');
-    text.textContent = truncateLabel(node.label, node.width);
-    g.appendChild(text);
+    const fontSize = node.type === 'gateway' ? 10 : 11;
+    const lines = wrapLabel(node.label, node.width - 4, fontSize, 2);
+    const labelGroup = createMultilineText(cx, cy + 1, lines, fontSize, colors.text, 500);
+    labelGroup.setAttribute('class', 'node-label');
+    g.appendChild(labelGroup);
   } else {
     // Subprocess label at top
-    const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-    text.setAttribute('x', cx);
-    text.setAttribute('y', node.y + 18);
-    text.setAttribute('text-anchor', 'middle');
-    text.setAttribute('font-size', 11);
-    text.setAttribute('font-weight', 500);
-    text.setAttribute('fill', colors.text);
-    text.setAttribute('font-family', 'system-ui, sans-serif');
-    text.textContent = truncateLabel(node.label, node.width - 20);
-    g.appendChild(text);
+    const fontSize = 11;
+    const lines = wrapLabel(node.label, node.width - 24, fontSize, 2);
+    const lineHeight = fontSize * 1.2;
+    const startY = node.y + 18;
+    lines.forEach((line, i) => {
+      const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      text.setAttribute('x', cx);
+      text.setAttribute('y', startY + i * lineHeight);
+      text.setAttribute('text-anchor', 'middle');
+      text.setAttribute('font-size', fontSize);
+      text.setAttribute('font-weight', 500);
+      text.setAttribute('fill', colors.text);
+      text.setAttribute('font-family', 'system-ui, sans-serif');
+      text.textContent = line;
+      g.appendChild(text);
+    });
   }
 
   return g;

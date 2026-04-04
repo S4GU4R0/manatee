@@ -11,8 +11,8 @@
   <!-- Custom styles -->
   <link rel="stylesheet" href="src/styles.css">
   
-  <!-- Icon -->
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦭</text></svg>">
+  <!-- Icon (generated via: npx emojico 🦭) -->
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=2">             
 </head>
 <body>
   <main class="container-fluid">
@@ -41,6 +41,9 @@
             <button class="outline" onclick="shareLink()">🔗 Share</button>
           </li>
           <li>
+            <button class="outline" onclick="toggleCommandPalette()">⌘ K</button>
+          </li>
+          <li>
             <button class="secondary" onclick="toggleHelp()">❓ Help</button>
           </li>
         </ul>
@@ -48,9 +51,9 @@
     </header>
 
     <!-- Main content -->
-    <div class="editor-layout">
+    <div class="editor-layout" id="editor-layout">
       <!-- Editor pane -->
-      <section class="editor-pane">
+      <section class="editor-pane" id="editor-pane">
         <nav aria-label="breadcrumb" class="pane-header">
           <ul>
             <li><span class="pane-title">🌊 DSL Code</span></li>
@@ -63,8 +66,13 @@
         ></textarea>
       </section>
 
+      <!-- Resizer -->
+      <div class="resizer" id="resizer" title="Drag to resize panes">
+        <div class="resizer-grip">⋮⋮</div>
+      </div>
+
       <!-- Diagram pane -->
-      <section class="diagram-pane">
+      <section class="diagram-pane" id="diagram-pane">
         <nav aria-label="breadcrumb" class="pane-header">
           <ul>
             <li><span class="pane-title">📊 Diagram</span></li>
@@ -143,8 +151,19 @@ check -> noPath [label: "No"]</code></pre>
       <h3>🔗 Sharing</h3>
       <p>Hit the Share button to copy a URL with your diagram embedded. Send it to anyone!</p>
 
+      <h3>⌨️ Keyboard Shortcuts</h3>
+      <ul>
+        <li><kbd>Ctrl/Cmd</kbd> + <kbd>K</kbd> — Open command palette</li>
+        <li><kbd>Ctrl/Cmd</kbd> + <kbd>+</kbd> / <kbd>-</kbd> — Zoom in/out</li>
+        <li><kbd>Ctrl/Cmd</kbd> + <kbd>0</kbd> — Reset zoom</li>
+        <li><kbd>Ctrl/Cmd</kbd> + <kbd>F</kbd> — Fit diagram to view</li>
+        <li><kbd>Arrow keys</kbd> — Pan diagram (when diagram pane focused)</li>
+        <li><kbd>Tab</kbd> — Navigate between nodes</li>
+        <li><kbd>Enter</kbd> — Activate focused node</li>
+      </ul>
+
       <footer>
-        <small>Made with love by the sea • Manatee v2.0</small>
+        <small>Made with love by the sea • Manatee v1.1.0</small>
       </footer>
     </article>
   </dialog>
@@ -173,6 +192,34 @@ check -> noPath [label: "No"]</code></pre>
           <span id="modal-zoom-level">100%</span>
         </div>
       </div>
+    </article>
+  </dialog>
+
+  <!-- Command palette -->
+  <dialog id="command-palette">
+    <article class="command-palette-article">
+      <header>
+        <button aria-label="Close" rel="prev" onclick="toggleCommandPalette()"></button>
+        <h2>⌨️ Command Palette</h2>
+      </header>
+      
+      <div class="command-search">
+        <input 
+          type="search" 
+          id="command-search" 
+          placeholder="Type to search commands..." 
+          autocomplete="off"
+          spellcheck="false"
+        >
+      </div>
+      
+      <div class="command-list" id="command-list">
+        <!-- Commands will be populated by JavaScript -->
+      </div>
+      
+      <footer class="command-footer">
+        <small>Press <kbd>↑</kbd> <kbd>↓</kbd> to navigate, <kbd>Enter</kbd> to execute, <kbd>Esc</kbd> to close</small>
+      </footer>
     </article>
   </dialog>
 
