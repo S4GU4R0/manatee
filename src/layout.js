@@ -483,13 +483,47 @@ export function layoutFlow(flow, options = {}) {
     e.lane = lane;
   });
 
+  // A dotted line (note or data) never shares a port with the sequence flow, or it
+  // would read as part of that flow. Where a step has other arrows on that side,
+  // the dotted line joins it off centre, on the side its other end lies.
+  const flowNode = (id) => !['data', 'annotation'].includes(byId.get(id).type);
+  const portOffset = (id, towards) => {
+    const n = byId.get(id);
+    const halfC = (TD ? n.w : n.h) / 2;
+    const sign = Math.sign(towards - cross.get(id)) || 1;
+    return sign * Math.min(halfC * 0.55, 30);
+  };
+  fwd.forEach((e) => {
+    e.offFrom = 0;
+    e.offTo = 0;
+    if (flowNode(e.from) && flowNode(e.to)) return;
+    if (flowNode(e.from) && fanOut.get(e.from) > 1) e.offFrom = portOffset(e.from, cross.get(e.chain[1]));
+    if (flowNode(e.to) && fanIn.get(e.to) > 1) e.offTo = portOffset(e.to, cross.get(e.chain[e.chain.length - 2]));
+    // When the note or data object reaches across to that off-centre port, leave it
+    // there too, so the dotted line runs straight instead of down a flow arrow's line.
+    const reach = (id, c) => {
+      const half = (TD ? byId.get(id).w : byId.get(id).h) / 2;
+      return Math.abs(c - cross.get(id)) < half - 8;
+    };
+    if (e.offTo && !flowNode(e.from) && e.chain.length === 2) {
+      const c = cross.get(e.to) + e.offTo;
+      if (reach(e.from, c)) e.offFrom = c - cross.get(e.from);
+    }
+    if (e.offFrom && !flowNode(e.to) && e.chain.length === 2 && flowNode(e.from)) {
+      const c = cross.get(e.from) + e.offFrom;
+      if (reach(e.to, c)) e.offTo = c - cross.get(e.to);
+    }
+  });
+  const crossAt = (e, id) => cross.get(id) + (id === e.from ? e.offFrom || 0 : id === e.to ? e.offTo || 0 : 0);
+
   fwd.forEach((e) => {
     e.hops = [];
+    const dotted = !(flowNode(e.from) && flowNode(e.to));
     for (let i = 0; i + 1 < e.chain.length; i++) {
       const a = e.chain[i];
       const b = e.chain[i + 1];
-      const ca = cross.get(a);
-      const cb = cross.get(b);
+      const ca = crossAt(e, a);
+      const cb = crossAt(e, b);
       if (Math.abs(ca - cb) < 1) {
         cross.set(b, b === e.to ? cross.get(b) : ca); // keep straight runs exactly straight
         continue;
@@ -497,7 +531,8 @@ export function layoutFlow(flow, options = {}) {
       const first = i === 0;
       const last = i + 2 === e.chain.length;
       let key = `${e.id}:${i}`;
-      if (first && fanOut.get(e.from) > 1) key = `src:${e.from}`;
+      if (dotted) key = `own:${e.id}:${i}`;
+      else if (first && fanOut.get(e.from) > 1) key = `src:${e.from}`;
       else if (last && fanIn.get(e.to) > 1) key = `dst:${e.to}`;
       const gap = items.get(a).layer;
       e.hops.push({ i, gap, key });
@@ -586,6 +621,16 @@ export function layoutFlow(flow, options = {}) {
   const toXY = (rk, cr) => (TD ? { x: cr, y: rk } : { x: rk, y: cr });
   const shapeBefore = (id) => center(rank.get(id)) - byId.get(id).shapeRank / 2;
   const shapeAfter = (id) => center(rank.get(id)) + byId.get(id).shapeRank / 2;
+  // where the outline is, `d` off centre along the cross axis (side -1 before, +1 after)
+  const outlineAt = (id, d, side) => {
+    const n = byId.get(id);
+    const halfR = n.shapeRank / 2;
+    const halfC = (TD ? n.w : n.h) / 2;
+    let inset = halfR;
+    if (d && n.type === 'gateway') inset = halfR * (1 - Math.abs(d) / halfC);
+    else if (d && ['start', 'end', 'event'].includes(n.type)) inset = Math.sqrt(Math.max(0, halfR * halfR - d * d));
+    return center(rank.get(id)) + side * inset;
+  };
 
   const outNodes = nodes.map((n) => {
     const c = cross.get(n.id);
@@ -672,21 +717,20 @@ export function layoutFlow(flow, options = {}) {
         res.labelBox = { x: p.x - t.width / 2, y: p.y - t.height / 2, w: t.width, h: t.height, lines: t.lines };
       }
     } else if (!e.back) {
-      let rk = shapeAfter(e.from);
-      pts.push([rk, cross.get(e.from)]);
+      pts.push([outlineAt(e.from, e.offFrom, 1), crossAt(e, e.from)]);
       let labelPlaced = false;
       e.hops.forEach((h) => {
         const a = e.chain[h.i];
         const b = e.chain[h.i + 1];
         const tr = trackPos(h.gap, h.key);
-        pts.push([tr, cross.get(a)], [tr, cross.get(b)]);
+        pts.push([tr, crossAt(e, a)], [tr, crossAt(e, b)]);
         if (e.label && !labelPlaced) {
-          res.labelBox = labelAt(e, tr, cross.get(b), 'after-run');
+          res.labelBox = labelAt(e, tr, crossAt(e, b), 'after-run');
           labelPlaced = true;
         }
       });
-      const end = shapeBefore(e.to);
-      pts.push([end, cross.get(e.to)]);
+      const end = outlineAt(e.to, e.offTo, -1);
+      pts.push([end, crossAt(e, e.to)]);
       if (e.label && !labelPlaced) {
         const g = rank.get(e.from);
         const t = gapTracks.get(g) || 0;
@@ -736,33 +780,78 @@ export function layoutFlow(flow, options = {}) {
   const clear = (b) => {
     const pad = { x: b.x - 2, y: b.y - 2, w: b.w + 4, h: b.h + 4 };
     if (solid.some((s) => boxOverlap(pad, s)) || placed.some((s) => boxOverlap(pad, s))) return false;
-    return !outEdges.some((o) => o.points.some((p, k) => k + 1 < o.points.length && segHits(p, o.points[k + 1], b)));
+    // keep a little air between a label and any line it does not belong to
+    const air = { x: b.x - 4, y: b.y - 4, w: b.w + 8, h: b.h + 8 };
+    return !outEdges.some((o) => o.points.some((p, k) => k + 1 < o.points.length && segHits(p, o.points[k + 1], o.labelBox === b ? b : air)));
   };
-  const candidates = (res, t) => {
+  // Parts of an arrow that run on top of another arrow (a fork's trunk, a join's
+  // tail). A label beside such a part could belong to either arrow, so it goes on
+  // a part that is this arrow's alone.
+  const segsOf = (res) => res.points.slice(0, -1).map((p, k) => [p, res.points[k + 1]]);
+  const sharedParts = (res) => {
+    const out = [];
+    segsOf(res).forEach(([p, q], k) => {
+      const vert = Math.abs(p.x - q.x) < 0.01;
+      const along = vert ? 'y' : 'x';
+      const fixed = vert ? 'x' : 'y';
+      const lo = Math.min(p[along], q[along]);
+      const hi = Math.max(p[along], q[along]);
+      outEdges.forEach((o) => {
+        if (o === res) return;
+        segsOf(o).forEach(([a, b]) => {
+          const oVert = Math.abs(a.x - b.x) < 0.01;
+          if (oVert !== vert || Math.abs(a[fixed] - p[fixed]) > 0.5) return;
+          const s1 = Math.max(lo, Math.min(a[along], b[along]));
+          const s2 = Math.min(hi, Math.max(a[along], b[along]));
+          if (s2 - s1 > 1) out.push({ k, lo: s1, hi: s2 });
+        });
+      });
+    });
+    return out;
+  };
+  const nearShared = (b, res, shared) =>
+    shared.some(({ k, lo, hi }) => {
+      const p = res.points[k];
+      const vert = Math.abs(p.x - res.points[k + 1].x) < 0.01;
+      // beside the shared stretch, not merely past its end
+      const r = vert ? { x: p.x - 14, y: lo + 2, w: 28, h: hi - lo - 4 } : { x: lo + 2, y: p.y - 14, w: hi - lo - 4, h: 28 };
+      return boxOverlap(b, r);
+    });
+  const candidates = (res, t, shared) => {
     const list = [];
-    res.points.forEach((p, k) => {
-      const q = res.points[k + 1];
-      if (!q) return;
-      if (Math.abs(p.x - q.x) < 0.01) {
-        const len = Math.abs(q.y - p.y);
-        if (len < t.height + 10) return;
-        const dir = Math.sign(q.y - p.y);
-        const y = dir > 0 ? p.y + 6 : p.y - 6 - t.height;
-        list.push({ x: p.x + 6, y }, { x: p.x - 6 - t.width, y });
-      } else {
-        const len = Math.abs(q.x - p.x);
-        if (len < t.width + 14) return;
-        const dir = Math.sign(q.x - p.x);
-        const x = dir > 0 ? p.x + 8 : p.x - 8 - t.width;
-        list.push({ x, y: p.y + 4 }, { x, y: p.y - 4 - t.height });
+    segsOf(res).forEach(([p, q], k) => {
+      const vert = Math.abs(p.x - q.x) < 0.01;
+      const along = vert ? 'y' : 'x';
+      const dir = Math.sign(q[along] - p[along]);
+      // free stretches of this segment, in travel order
+      let runs = [[Math.min(p[along], q[along]), Math.max(p[along], q[along])]];
+      if (shared) {
+        shared.filter((sp) => sp.k === k).forEach(({ lo, hi }) => {
+          runs = runs.flatMap(([a, b]) => [[a, Math.min(b, lo)], [Math.max(a, hi), b]].filter(([x, y]) => y - x > 0.5));
+        });
       }
+      if (dir < 0) runs.reverse();
+      runs.forEach(([a, b]) => {
+        const from = dir > 0 ? a : b;
+        if (vert) {
+          if (b - a < t.height + 10) return;
+          const y = dir > 0 ? from + 6 : from - 6 - t.height;
+          list.push({ x: p.x + 6, y }, { x: p.x - 6 - t.width, y });
+        } else {
+          if (b - a < t.width + 14) return;
+          const x = dir > 0 ? from + 8 : from - 8 - t.width;
+          list.push({ x, y: p.y + 4 }, { x, y: p.y - 4 - t.height });
+        }
+      });
     });
     return list.map((c) => ({ ...c, w: t.width, h: t.height, lines: t.lines }));
   };
   outEdges.forEach((res) => {
     const e = edges.find((x) => x.id === res.id);
     if (!res.labelBox || !e.labelText) return;
-    const pick = [res.labelBox, ...candidates(res, e.labelText)].find((b) => clear(b));
+    const shared = sharedParts(res);
+    const own = [res.labelBox, ...candidates(res, e.labelText, shared)].filter((b) => !nearShared(b, res, shared));
+    const pick = own.find((b) => clear(b)) || [res.labelBox, ...candidates(res, e.labelText)].find((b) => clear(b));
     if (pick) res.labelBox = pick;
     placed.push(res.labelBox);
   });

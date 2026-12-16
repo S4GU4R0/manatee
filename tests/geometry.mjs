@@ -43,6 +43,49 @@ export function checkLayout(L, where = 'top') {
       });
     }
   });
+  // A dotted line (note or data) must not run on top of a sequence flow arrow,
+  // or it reads as part of the flow.
+  const segs = (e) => e.points.slice(0, -1).map((p, k) => [p, e.points[k + 1]]);
+  const collinear = ([p, q], [a, b]) => {
+    const vert = Math.abs(p.x - q.x) < 0.01;
+    if (vert !== Math.abs(a.x - b.x) < 0.01) return false;
+    const [f, g] = vert ? ['x', 'y'] : ['y', 'x'];
+    if (Math.abs(p[f] - a[f]) > 0.5) return false;
+    return Math.min(Math.max(p[g], q[g]), Math.max(a[g], b[g])) - Math.max(Math.min(p[g], q[g]), Math.min(a[g], b[g])) > 1;
+  };
+  L.edges.forEach((e) => {
+    if (e.kind === 'flow') return;
+    L.edges.forEach((o) => {
+      if (o.kind !== 'flow') return;
+      if (segs(e).some((s) => segs(o).some((t) => collinear(s, t)))) P(`dotted line ${e.id} runs on top of arrow ${o.id}`);
+    });
+  });
+  // An arrow label must sit beside a part of its arrow that no other arrow shares,
+  // or it could belong to either.
+  L.edges.forEach((e) => {
+    if (!e.labelBox) return;
+    const b = e.labelBox;
+    const near = { x: b.x - 8, y: b.y - 8, w: b.w + 16, h: b.h + 16 };
+    const ownNear = segs(e).filter(([p, q]) => segHitsBox(p, q, near) || overlap(near, { x: Math.min(p.x, q.x) - 1, y: Math.min(p.y, q.y) - 1, w: Math.abs(p.x - q.x) + 2, h: Math.abs(p.y - q.y) + 2 }));
+    if (!ownNear.length) P(`label of arrow ${e.id} is not next to its arrow`);
+    // parts of this arrow that another arrow also runs along
+    segs(e).forEach(([p, q]) => {
+      const vert = Math.abs(p.x - q.x) < 0.01;
+      const [f, g] = vert ? ['x', 'y'] : ['y', 'x'];
+      L.edges.forEach((o) => {
+        if (o === e) return;
+        segs(o).forEach(([a, c]) => {
+          if ((Math.abs(a.x - c.x) < 0.01) !== vert || Math.abs(a[f] - p[f]) > 0.5) return;
+          const lo = Math.max(Math.min(p[g], q[g]), Math.min(a[g], c[g]));
+          const hi = Math.min(Math.max(p[g], q[g]), Math.max(a[g], c[g]));
+          if (hi - lo <= 1) return;
+          // beside it: alongside the shared stretch (not just past its end) and close to the line
+          const r = vert ? { x: p.x - 12, y: lo + 2, w: 24, h: hi - lo - 4 } : { x: lo + 2, y: p.y - 12, w: hi - lo - 4, h: 24 };
+          if (overlap(b, r)) P(`label of arrow ${e.id} sits on a line it shares with arrow ${o.id}`);
+        });
+      });
+    });
+  });
   L.nodes.forEach((n) => n.expanded && problems.push(...checkLayout(n.child, `${where}/${n.id}`)));
   return problems;
 }
