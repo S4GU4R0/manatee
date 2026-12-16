@@ -6,7 +6,7 @@
  * Files are served from the cache straight away and refreshed in the
  * background, so a new version shows up on the next visit.
  */
-const VERSION = 'manatee-v4';
+const VERSION = 'manatee-v5';
 const FILES = [
   './',
   'index.html',
@@ -26,7 +26,9 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(VERSION)
-      .then((cache) => cache.addAll(FILES.map((f) => new URL(f, self.registration.scope))))
+      // cache: 'reload' skips the browser's own short-term cache, so a new version
+      // never saves the files it is replacing.
+      .then((cache) => cache.addAll(FILES.map((f) => new Request(new URL(f, self.registration.scope), { cache: 'reload' }))))
       .then(() => self.skipWaiting()),
   );
 });
@@ -53,7 +55,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       caches.open(VERSION).then(async (cache) => {
         const cached = await cache.match(new URL('index.html', self.registration.scope));
-        const fresh = fetch(req)
+        const fresh = fetch(req, { cache: 'no-cache' })
           .then((res) => {
             if (res.ok) cache.put(new URL('index.html', self.registration.scope), res.clone());
             return res;
@@ -72,7 +74,7 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.open(VERSION).then(async (cache) => {
       const cached = await cache.match(req, { ignoreSearch: true });
-      const fresh = fetch(req)
+      const fresh = fetch(req, { cache: 'no-cache' })
         .then((res) => {
           if (res.ok) cache.put(req, res.clone());
           return res;
