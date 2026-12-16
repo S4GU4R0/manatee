@@ -1,537 +1,222 @@
 /**
- * SVG Diagram Renderer
- * Handles subprocess expansion and modal rendering
+ * Renderer: turns a layout into an SVG string.
+ *
+ * Each node type is told apart three ways (shape, fill and outline colour), and
+ * every colour pair meets WCAG contrast: text at least 4.5:1, lines and shape
+ * outlines at least 3:1 against the page. Colours are written into the SVG so an
+ * exported file looks the same as the screen.
  */
+import { FONTS } from './layout.js';
 
-const NODE_COLORS = {
-  start: { fill: 'transparent', stroke: '#16a34a', text: '#16a34a' },
-  end: { fill: 'transparent', stroke: '#dc2626', text: '#dc2626' },
-  task: { fill: 'transparent', stroke: '#374151', text: '#1f2937' },
-  gateway: { fill: 'transparent', stroke: '#d97706', text: '#92400e' },
-  subprocess: { fill: 'rgba(20, 184, 166, 0.05)', stroke: '#14b8a6', text: '#0f766e' },
-  event: { fill: 'transparent', stroke: '#f59e0b', text: '#92400e' },
-  data: { fill: 'transparent', stroke: '#6b7280', text: '#374151' },
-  annotation: { fill: 'transparent', stroke: '#9ca3af', text: '#6b7280' },
+export const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, Inter, 'Helvetica Neue', Arial, sans-serif";
+
+export const PALETTES = {
+  light: {
+    bg: '#ffffff',
+    text: '#111827',
+    muted: '#374151',
+    edge: '#4b5563',
+    labelBg: '#ffffff',
+    focus: '#2563eb',
+    nodes: {
+      start: { fill: '#dcfce7', stroke: '#15803d' },
+      end: { fill: '#fee2e2', stroke: '#b91c1c' },
+      event: { fill: '#fef3c7', stroke: '#b45309' },
+      task: { fill: '#eff6ff', stroke: '#1d4ed8' },
+      subprocess: { fill: '#f5f3ff', stroke: '#6d28d9' },
+      gateway: { fill: '#fef9c3', stroke: '#a16207' },
+      data: { fill: '#f8fafc', stroke: '#475569' },
+      annotation: { fill: 'none', stroke: '#64748b' },
+    },
+  },
+  dark: {
+    bg: '#13171f',
+    text: '#e5e7eb',
+    muted: '#cbd5e1',
+    edge: '#9ca3af',
+    labelBg: '#13171f',
+    focus: '#60a5fa',
+    nodes: {
+      start: { fill: '#052e16', stroke: '#4ade80' },
+      end: { fill: '#450a0a', stroke: '#f87171' },
+      event: { fill: '#451a03', stroke: '#fbbf24' },
+      task: { fill: '#172554', stroke: '#60a5fa' },
+      subprocess: { fill: '#2e1065', stroke: '#a78bfa' },
+      gateway: { fill: '#422006', stroke: '#facc15' },
+      data: { fill: '#1e293b', stroke: '#94a3b8' },
+      annotation: { fill: 'none', stroke: '#94a3b8' },
+    },
+  },
 };
 
-const STROKE_WIDTHS = {
-  start: 2,
-  end: 4,
-  task: 1.5,
-  gateway: 1.5,
-  subprocess: 1.5,
-  event: 2,
-  data: 1.5,
-  annotation: 1,
+const TYPE_NAMES = {
+  start: 'Start event',
+  end: 'End event',
+  event: 'Event',
+  task: 'Task',
+  subprocess: 'Subprocess',
+  gateway: 'Gateway',
+  data: 'Data',
+  annotation: 'Note',
 };
 
-// Subprocess callbacks set by app.js
-let onToggleSubprocessCallback = null;
-let onOpenSubprocessModalCallback = null;
+export const esc = (s) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-// Access expanded subprocesses through window (managed by app.js)
-function isSubprocessExpanded(nodeId) {
-  return window.expandedSubprocesses && window.expandedSubprocesses.has(nodeId);
+const r1 = (v) => Math.round(v * 10) / 10;
+
+/** Text block: lines centred on cx, block centred on cy (or starting at top). */
+function textLines(text, x, top, anchor, color, weight = text.font.weight) {
+  const { size, line } = text.font;
+  return text.lines
+    .map((l, i) => {
+      const y = top + i * line + line / 2 + size * 0.35;
+      return `<text x="${r1(x)}" y="${r1(y)}" text-anchor="${anchor}" font-size="${size}" font-weight="${weight}" fill="${color}">${esc(l)}</text>`;
+    })
+    .join('');
 }
 
-function setSubprocessCallbacks(toggleFn, modalFn) {
-  onToggleSubprocessCallback = toggleFn;
-  onOpenSubprocessModalCallback = modalFn;
+/** Orthogonal path with softly rounded corners. */
+function edgePath(points, radius = 6) {
+  if (points.length < 2) return '';
+  let d = `M${r1(points[0].x)},${r1(points[0].y)}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const p = points[i - 1];
+    const c = points[i];
+    const n = points[i + 1];
+    const lin = Math.hypot(c.x - p.x, c.y - p.y);
+    const lout = Math.hypot(n.x - c.x, n.y - c.y);
+    const r = Math.min(radius, lin / 2, lout / 2);
+    const ax = c.x - ((c.x - p.x) / lin) * r;
+    const ay = c.y - ((c.y - p.y) / lin) * r;
+    const bx = c.x + ((n.x - c.x) / lout) * r;
+    const by = c.y + ((n.y - c.y) / lout) * r;
+    d += ` L${r1(ax)},${r1(ay)} Q${r1(c.x)},${r1(c.y)} ${r1(bx)},${r1(by)}`;
+  }
+  const last = points[points.length - 1];
+  return `${d} L${r1(last.x)},${r1(last.y)}`;
 }
 
-function wrapLabel(label, maxWidth, fontSize = 11, maxLines = 2) {
-  // Approximate width per character (px) for the given font size
-  const charWidth = fontSize * 0.6; // Rough estimate based on 6.6px for 11px font
-  const maxCharsPerLine = Math.floor(maxWidth / charWidth);
-  
-  if (label.length <= maxCharsPerLine) {
-    return [label];
-  }
-  
-  const words = label.split(' ');
-  const lines = [];
-  let currentLine = '';
-  
-  for (const word of words) {
-    const testLine = currentLine ? currentLine + ' ' + word : word;
-    if (testLine.length <= maxCharsPerLine) {
-      currentLine = testLine;
-    } else {
-      if (currentLine) {
-        lines.push(currentLine);
-      }
-      // If a single word is longer than maxCharsPerLine, break it
-      if (word.length > maxCharsPerLine) {
-        const chunks = [];
-        for (let i = 0; i < word.length; i += maxCharsPerLine) {
-          chunks.push(word.slice(i, i + maxCharsPerLine));
-        }
-        // First chunk goes to current line, rest as new lines
-        lines.push(chunks[0]);
-        for (let j = 1; j < chunks.length; j++) {
-          lines.push(chunks[j]);
-        }
-        currentLine = '';
-      } else {
-        currentLine = word;
-      }
-    }
-  }
-  
-  if (currentLine) {
-    lines.push(currentLine);
-  }
-  
-  // Limit to maxLines
-  if (lines.length > maxLines) {
-    const lastLine = lines[maxLines - 1];
-    const truncated = lastLine.slice(0, Math.max(1, maxCharsPerLine - 1)) + '…';
-    return lines.slice(0, maxLines - 1).concat(truncated);
-  }
-  
-  return lines;
-}
-
-function createMultilineText(x, y, lines, fontSize, fill, fontWeight = 500, lineHeight = 1.2) {
-  const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-  const lineHeightPx = fontSize * lineHeight;
-  const totalHeight = lines.length * lineHeightPx;
-  const startY = y - totalHeight / 2 + fontSize * 0.4; // Adjust vertical centering
-  
-  lines.forEach((line, i) => {
-    const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-    text.setAttribute('x', x);
-    text.setAttribute('y', startY + i * lineHeightPx);
-    text.setAttribute('text-anchor', 'middle');
-    text.setAttribute('font-size', fontSize);
-    text.setAttribute('font-weight', fontWeight);
-    text.setAttribute('fill', fill);
-    text.setAttribute('font-family', 'system-ui, sans-serif');
-    text.textContent = line;
-    g.appendChild(text);
-  });
-  
-  return g;
-}
-
-function renderDiagram(flow, svg, options = {}) {
-  const svgElement = typeof svg === 'string' ? document.getElementById(svg) : svg;
-  if (!svgElement) return;
-
-  // Clear existing
-  svgElement.innerHTML = '';
-
-  const isModal = options.isModal || false;
-  const padding = 60;
-  const width = Math.max(flow.bounds.width + padding * 2, 400);
-  const height = Math.max(flow.bounds.height + padding * 2, 300);
-
-  svgElement.setAttribute('viewBox', `${-padding} ${-padding} ${width} ${height}`);
-  svgElement.setAttribute('width', '100%');
-  svgElement.setAttribute('height', '100%');
-
-  // Create defs
-  const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
-  const markerId = isModal ? 'modal-arrowhead' : 'arrowhead';
-  defs.innerHTML = `
-    <marker id="${markerId}" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
-      <path d="M0,0 L8,3 L0,6 L2,3 Z" fill="#6b7280" />
-    </marker>
-  `;
-  svgElement.appendChild(defs);
-
-  // Create group
-  const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-  if (!isModal) {
-    group.setAttribute('id', 'diagram-group');
-  }
-  svgElement.appendChild(group);
-
-  // Render edges first (behind nodes)
-  flow.edges.forEach(edge => {
-    const fromNode = flow.nodes.find(n => n.id === edge.from);
-    const toNode = flow.nodes.find(n => n.id === edge.to);
-    if (!fromNode || !toNode) return;
-
-    const g = createEdgePath(fromNode, toNode, edge.label, markerId);
-    group.appendChild(g);
-  });
-
-  // Render nodes
-  flow.nodes.forEach(node => {
-    const nodeGroup = createNodeElement(node, flow, isModal);
-    group.appendChild(nodeGroup);
-  });
-}
-
-function createEdgePath(fromNode, toNode, label, markerId) {
-  const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-  
-  const fromX = fromNode.x + fromNode.width / 2;
-  const fromY = fromNode.y + fromNode.height;
-  const toX = toNode.x + toNode.width / 2;
-  const toY = toNode.y;
-  
-  const midY = (fromY + toY) / 2;
-  const d = `M ${fromX} ${fromY} C ${fromX} ${midY}, ${toX} ${midY}, ${toX} ${toY}`;
-
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  path.setAttribute('d', d);
-  path.setAttribute('fill', 'none');
-  path.setAttribute('stroke', '#9ca3af');
-  path.setAttribute('stroke-width', '1.5');
-  path.setAttribute('marker-end', `url(#${markerId})`);
-  g.appendChild(path);
-
-  if (label) {
-    const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-    text.setAttribute('x', (fromX + toX) / 2);
-    text.setAttribute('y', midY - 5);
-    text.setAttribute('text-anchor', 'middle');
-    text.setAttribute('font-size', '10');
-    text.setAttribute('fill', '#6b7280');
-    text.setAttribute('font-family', 'system-ui, sans-serif');
-    text.textContent = label;
-    g.appendChild(text);
-  }
-
-  return g;
-}
-
-function createNodeElement(node, parentFlow, isModal = false) {
-  const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-  g.setAttribute('class', 'diagram-node');
-  g.setAttribute('data-node-id', node.id);
-  g.setAttribute('tabindex', '0');
-  g.setAttribute('role', 'button');
-  g.setAttribute('aria-label', `${node.type} node: ${node.label}`);
-  
-  const colors = NODE_COLORS[node.type] || NODE_COLORS.task;
-  const strokeWidth = STROKE_WIDTHS[node.type] || 1.5;
-  const cx = node.x + node.width / 2;
-  const cy = node.y + node.height / 2;
-
-  // Check if this subprocess is expanded
-  const isExpanded = isSubprocessExpanded(node.id);
-
-  // Create shape based on type
-  let shape;
-  
-  switch (node.type) {
+function nodeShape(n, colors) {
+  const { fill, stroke } = colors;
+  const cx = n.x + n.w / 2;
+  const cy = n.y + n.h / 2;
+  switch (n.type) {
     case 'start':
-      shape = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-      shape.setAttribute('cx', cx);
-      shape.setAttribute('cy', cy);
-      shape.setAttribute('r', node.width / 2 - 2);
-      break;
-      
-    case 'end': {
-      const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-      const outer = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-      outer.setAttribute('cx', cx);
-      outer.setAttribute('cy', cy);
-      outer.setAttribute('r', node.width / 2 - 2);
-      outer.setAttribute('fill', colors.fill);
-      outer.setAttribute('stroke', colors.stroke);
-      outer.setAttribute('stroke-width', strokeWidth);
-      
-      const inner = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-      inner.setAttribute('cx', cx);
-      inner.setAttribute('cy', cy);
-      inner.setAttribute('r', node.width / 2 - 8);
-      inner.setAttribute('fill', colors.fill);
-      inner.setAttribute('stroke', colors.stroke);
-      inner.setAttribute('stroke-width', strokeWidth / 2);
-      
-      group.appendChild(outer);
-      group.appendChild(inner);
-      shape = group;
-      break;
-    }
-      
-    case 'event': {
-      const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-      const outer = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-      outer.setAttribute('cx', cx);
-      outer.setAttribute('cy', cy);
-      outer.setAttribute('r', node.width / 2 - 2);
-      outer.setAttribute('fill', colors.fill);
-      outer.setAttribute('stroke', colors.stroke);
-      outer.setAttribute('stroke-width', strokeWidth);
-      
-      const inner = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-      inner.setAttribute('cx', cx);
-      inner.setAttribute('cy', cy);
-      inner.setAttribute('r', node.width / 2 - 6);
-      inner.setAttribute('fill', colors.fill);
-      inner.setAttribute('stroke', colors.stroke);
-      inner.setAttribute('stroke-width', 1);
-      
-      group.appendChild(outer);
-      group.appendChild(inner);
-      shape = group;
-      break;
-    }
-      
-    case 'gateway':
-      shape = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
-      const points = `${cx},${node.y + 4} ${node.x + node.width - 4},${cy} ${cx},${node.y + node.height - 4} ${node.x + 4},${cy}`;
-      shape.setAttribute('points', points);
-      break;
-      
-    case 'subprocess': {
-      const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-      
-      // Main rect
-      const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-      const expandedHeight = isExpanded && node.children?.nodes?.length > 0 
-        ? node.height + 80 // Extra height for nested preview
-        : node.height;
-      
-      rect.setAttribute('x', node.x + 1);
-      rect.setAttribute('y', node.y + 1);
-      rect.setAttribute('width', node.width - 2);
-      rect.setAttribute('height', expandedHeight - 2);
-      rect.setAttribute('rx', 6);
-      rect.setAttribute('ry', 6);
-      rect.setAttribute('fill', isExpanded ? 'rgba(20, 184, 166, 0.05)' : colors.fill);
-      rect.setAttribute('stroke', colors.stroke);
-      rect.setAttribute('stroke-width', strokeWidth);
-      if (isExpanded) {
-        rect.setAttribute('stroke-dasharray', '4,2');
-      }
-      group.appendChild(rect);
-      
-      // Control buttons at bottom
-      const btnY = node.y + expandedHeight - 20;
-      
-      // Expand/Collapse button
-      const expandBtn = createSubprocessButton(
-        cx - 24, btnY - 10, 28, 20, 
-        isExpanded ? '−' : '+',
-        () => {
-          if (onToggleSubprocessCallback) {
-            onToggleSubprocessCallback(node.id);
-          }
-        },
-        colors.stroke
+      return `<circle class="shape" cx="${r1(cx)}" cy="${r1(cy)}" r="${r1(n.w / 2 - 1)}" fill="${fill}" stroke="${stroke}" stroke-width="2"/>`;
+    case 'end':
+      return `<circle class="shape" cx="${r1(cx)}" cy="${r1(cy)}" r="${r1(n.w / 2 - 2)}" fill="${fill}" stroke="${stroke}" stroke-width="4"/>`;
+    case 'event':
+      return (
+        `<circle class="shape" cx="${r1(cx)}" cy="${r1(cy)}" r="${r1(n.w / 2 - 1)}" fill="${fill}" stroke="${stroke}" stroke-width="2"/>` +
+        `<circle cx="${r1(cx)}" cy="${r1(cy)}" r="${r1(n.w / 2 - 5)}" fill="none" stroke="${stroke}" stroke-width="1.5"/>`
       );
-      group.appendChild(expandBtn);
-      
-      // Zoom button (if has children)
-      if (node.children?.nodes?.length > 0) {
-        const zoomBtn = createSubprocessButton(
-          cx + 4, btnY - 10, 28, 20,
-          '⤢',
-          () => {
-            if (onOpenSubprocessModalCallback) {
-              onOpenSubprocessModalCallback(node);
-            }
-          },
-          colors.stroke
-        );
-        group.appendChild(zoomBtn);
-      }
-      
-      // Nested flow preview (inline when expanded)
-      if (isExpanded && node.children?.nodes?.length > 0) {
-        const nestedLayout = layoutNestedFlow(node.children);
-        const nestedGroup = createNestedFlowPreview(nestedLayout, node.x + 10, node.y + 40);
-        group.appendChild(nestedGroup);
-      }
-      
-      shape = group;
-      break;
+    case 'gateway': {
+      const pts = `${r1(cx)},${r1(n.y + 1)} ${r1(n.x + n.w - 1)},${r1(cy)} ${r1(cx)},${r1(n.y + n.h - 1)} ${r1(n.x + 1)},${r1(cy)}`;
+      const k = n.w * 0.17;
+      return (
+        `<polygon class="shape" points="${pts}" fill="${fill}" stroke="${stroke}" stroke-width="2" stroke-linejoin="round"/>` +
+        `<path d="M${r1(cx - k)},${r1(cy - k)} L${r1(cx + k)},${r1(cy + k)} M${r1(cx + k)},${r1(cy - k)} L${r1(cx - k)},${r1(cy + k)}" stroke="${stroke}" stroke-width="3" stroke-linecap="round"/>`
+      );
     }
-      
-    case 'data':
-      shape = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      const d = `M ${node.x + 8} ${node.y + 1} 
-                 L ${node.x + node.width - 1} ${node.y + 1} 
-                 L ${node.x + node.width - 1} ${node.y + node.height - 8}
-                 L ${node.x + node.width - 8} ${node.y + node.height - 1}
-                 L ${node.x + 1} ${node.y + node.height - 1}
-                 L ${node.x + 1} ${node.y + 8}
-                 L ${node.x + 8} ${node.y + 1}
-                 M ${node.x + node.width - 1} ${node.y + 8}
-                 L ${node.x + node.width - 8} ${node.y + 8}
-                 L ${node.x + node.width - 8} ${node.y + 1}`;
-      shape.setAttribute('d', d);
-      break;
-      
-    default: // task
-      shape = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-      shape.setAttribute('x', node.x + 1);
-      shape.setAttribute('y', node.y + 1);
-      shape.setAttribute('width', node.width - 2);
-      shape.setAttribute('height', node.height - 2);
-      shape.setAttribute('rx', 6);
-      shape.setAttribute('ry', 6);
-  }
-
-  // Apply common styles
-  if (node.type !== 'end' && node.type !== 'event' && node.type !== 'subprocess') {
-    if (shape.setAttribute) {
-      shape.setAttribute('fill', colors.fill);
-      shape.setAttribute('stroke', colors.stroke);
-      shape.setAttribute('stroke-width', strokeWidth);
+    case 'data': {
+      const f = 10;
+      const d = `M${r1(n.x + 1)},${r1(n.y + 1)} H${r1(n.x + n.w - f)} L${r1(n.x + n.w - 1)},${r1(n.y + f)} V${r1(n.y + n.h - 1)} H${r1(n.x + 1)} Z`;
+      const fold = `M${r1(n.x + n.w - f)},${r1(n.y + 1)} V${r1(n.y + f)} H${r1(n.x + n.w - 1)}`;
+      return `<path class="shape" d="${d}" fill="${fill}" stroke="${stroke}" stroke-width="2" stroke-linejoin="round"/><path d="${fold}" fill="none" stroke="${stroke}" stroke-width="1.5"/>`;
     }
+    case 'annotation':
+      return (
+        `<rect class="shape" x="${r1(n.x)}" y="${r1(n.y)}" width="${r1(n.w)}" height="${r1(n.h)}" fill="transparent" stroke="none"/>` +
+        `<path d="M${r1(n.x + 10)},${r1(n.y + 1)} H${r1(n.x + 1)} V${r1(n.y + n.h - 1)} H${r1(n.x + 10)}" fill="none" stroke="${stroke}" stroke-width="2"/>`
+      );
+    case 'subprocess':
+      return `<rect class="shape" x="${r1(n.x + 1)}" y="${r1(n.y + 1)}" width="${r1(n.w - 2)}" height="${r1(n.h - 2)}" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="2"/>`;
+    default:
+      return `<rect class="shape" x="${r1(n.x + 1)}" y="${r1(n.y + 1)}" width="${r1(n.w - 2)}" height="${r1(n.h - 2)}" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="2"/>`;
   }
-
-  g.appendChild(shape);
-
-  // Add label
-  if (node.type !== 'subprocess') {
-    const fontSize = node.type === 'gateway' ? 10 : 11;
-    const lines = wrapLabel(node.label, node.width - 4, fontSize, 2);
-    const labelGroup = createMultilineText(cx, cy + 1, lines, fontSize, colors.text, 500);
-    labelGroup.setAttribute('class', 'node-label');
-    g.appendChild(labelGroup);
-  } else {
-    // Subprocess label at top
-    const fontSize = 11;
-    const lines = wrapLabel(node.label, node.width - 24, fontSize, 2);
-    const lineHeight = fontSize * 1.2;
-    const startY = node.y + 18;
-    lines.forEach((line, i) => {
-      const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-      text.setAttribute('x', cx);
-      text.setAttribute('y', startY + i * lineHeight);
-      text.setAttribute('text-anchor', 'middle');
-      text.setAttribute('font-size', fontSize);
-      text.setAttribute('font-weight', 500);
-      text.setAttribute('fill', colors.text);
-      text.setAttribute('font-family', 'system-ui, sans-serif');
-      text.textContent = line;
-      g.appendChild(text);
-    });
-  }
-
-  return g;
 }
 
-function createSubprocessButton(x, y, w, h, text, onClick, color) {
-  const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-  g.setAttribute('class', 'subprocess-btn');
-  g.style.cursor = 'pointer';
-  
-  const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-  rect.setAttribute('x', x);
-  rect.setAttribute('y', y);
-  rect.setAttribute('width', w);
-  rect.setAttribute('height', h);
-  rect.setAttribute('rx', 4);
-  rect.setAttribute('fill', 'white');
-  rect.setAttribute('stroke', color);
-  rect.setAttribute('stroke-width', 1.5);
-  
-  const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-  label.setAttribute('x', x + w / 2);
-  label.setAttribute('y', y + h / 2 + 4);
-  label.setAttribute('text-anchor', 'middle');
-  label.setAttribute('font-size', text === '⤢' ? 12 : 14);
-  label.setAttribute('font-weight', '600');
-  label.setAttribute('fill', color);
-  label.setAttribute('font-family', 'system-ui, sans-serif');
-  label.textContent = text;
-  
-  // Hover effect
-  g.addEventListener('mouseenter', () => {
-    rect.setAttribute('fill', 'rgba(20, 184, 166, 0.1)');
-  });
-  g.addEventListener('mouseleave', () => {
-    rect.setAttribute('fill', 'white');
-  });
-  
-  g.addEventListener('click', (e) => {
-    e.stopPropagation();
-    onClick();
-  });
-  
-  g.appendChild(rect);
-  g.appendChild(label);
-  return g;
+/** BPMN marker for a subprocess: a small square with + (collapsed) or - (expanded). */
+function subMarker(n, stroke, bg) {
+  const s = 14;
+  const x = n.x + n.w / 2 - s / 2;
+  const y = n.y + n.h - s - 7;
+  const cx = x + s / 2;
+  const cy = y + s / 2;
+  const plus = n.expanded ? '' : `M${r1(cx)},${r1(cy - 4)} V${r1(cy + 4)}`;
+  return (
+    `<rect x="${r1(x)}" y="${r1(y)}" width="${s}" height="${s}" rx="2" fill="${bg}" stroke="${stroke}" stroke-width="1.5"/>` +
+    `<path d="M${r1(cx - 4)},${r1(cy)} H${r1(cx + 4)} ${plus}" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round"/>`
+  );
 }
 
-function createNestedFlowPreview(layout, offsetX, offsetY) {
-  const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-  g.setAttribute('transform', `translate(${offsetX}, ${offsetY}) scale(0.5)`);
-  
-  // Render edges
-  layout.edges.forEach(edge => {
-    const fromNode = layout.nodes.find(n => n.id === edge.from);
-    const toNode = layout.nodes.find(n => n.id === edge.to);
-    if (!fromNode || !toNode) return;
-    
-    const edgeG = createEdgePathForNested(fromNode, toNode, edge.label);
-    g.appendChild(edgeG);
-  });
-  
-  // Render nodes (simplified)
-  layout.nodes.forEach(node => {
-    const nodeG = createSimpleNode(node);
-    g.appendChild(nodeG);
-  });
-  
-  return g;
+function renderEdges(layout, pal, markerId) {
+  return layout.edges
+    .map((e) => {
+      const d = edgePath(e.points);
+      let label = '';
+      if (e.labelBox) {
+        const b = e.labelBox;
+        const text = { lines: b.lines, font: FONTS.edge };
+        label =
+          `<rect x="${r1(b.x - 3)}" y="${r1(b.y - 1)}" width="${r1(b.w + 6)}" height="${r1(b.h + 2)}" rx="3" fill="${pal.labelBg}" fill-opacity="0.92"/>` +
+          textLines(text, b.x + b.w / 2, b.y, 'middle', pal.muted);
+      }
+      // Sequence flow: solid with a filled head. Data association: dotted with an
+      // open head. Association to a note: dotted, no head (BPMN 2.0 notation).
+      const dotted = e.kind === 'association' || e.kind === 'data' ? ' stroke-dasharray="2 4" stroke-linecap="round"' : '';
+      const head = e.kind === 'association' ? '' : ` marker-end="url(#${markerId}${e.kind === 'data' ? '-open' : ''})"`;
+      return `<g class="edge edge-${e.kind || 'flow'}" data-from="${esc(e.from)}" data-to="${esc(e.to)}"><path d="${d}" fill="none" stroke="${pal.edge}" stroke-width="1.75" stroke-linejoin="round"${dotted}${head}/>${label}</g>`;
+    })
+    .join('');
 }
 
-function createEdgePathForNested(fromNode, toNode, label) {
-  const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-  
-  const fromX = fromNode.x + fromNode.width / 2;
-  const fromY = fromNode.y + fromNode.height;
-  const toX = toNode.x + toNode.width / 2;
-  const toY = toNode.y;
-  
-  const midY = (fromY + toY) / 2;
-  const d = `M ${fromX} ${fromY} C ${fromX} ${midY}, ${toX} ${midY}, ${toX} ${toY}`;
-
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  path.setAttribute('d', d);
-  path.setAttribute('fill', 'none');
-  path.setAttribute('stroke', '#9ca3af');
-  path.setAttribute('stroke-width', '1.5');
-  g.appendChild(path);
-
-  return g;
+function renderNodes(layout, pal, markerId, depth) {
+  return layout.nodes
+    .map((n) => {
+      const colors = pal.nodes[n.type] || pal.nodes.task;
+      const parts = [nodeShape(n, colors)];
+      if (n.labelBox) {
+        const b = n.labelBox;
+        const x = b.align === 'start' ? b.x : b.x + b.w / 2;
+        parts.push(textLines(n.text, x, b.y, b.align, pal.text));
+      } else if (n.expanded) {
+        parts.push(textLines(n.text, n.x + n.w / 2, n.y + 10, 'middle', pal.text, 600));
+        const inner = n.child;
+        const ox = n.x + n.childOffset.x;
+        const oy = n.y + n.childOffset.y;
+        parts.push(`<g transform="translate(${r1(ox)},${r1(oy)})">${renderEdges(inner, pal, markerId)}${renderNodes(inner, pal, markerId, depth + 1)}</g>`);
+      } else if (n.type === 'annotation') {
+        parts.push(textLines(n.text, n.x + 12, n.y + (n.h - n.text.height) / 2, 'start', pal.text, 400));
+      } else {
+        const lift = n.type === 'subprocess' && n.hasChildren ? 10 : 0;
+        parts.push(textLines(n.text, n.x + n.w / 2, n.y + (n.h - n.text.height) / 2 - lift, 'middle', pal.text));
+      }
+      if (n.type === 'subprocess' && n.hasChildren) parts.push(subMarker(n, colors.stroke, pal.bg));
+      const toggle = n.type === 'subprocess' && n.hasChildren;
+      const state = toggle ? (n.expanded ? ', open. Press Enter to fold' : ', folded. Press Enter to open') : '';
+      const attrs = `class="node node-${n.type}" data-id="${esc(n.id)}" data-line="${n.line || ''}"${toggle ? ' data-toggle="1"' : ''} tabindex="0" role="button" aria-label="${esc(`${TYPE_NAMES[n.type] || n.type}: ${n.label}${state}`)}"`;
+      return `<g ${attrs}>${parts.join('')}</g>`;
+    })
+    .join('');
 }
 
-function createSimpleNode(node) {
-  const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-  
-  const colors = NODE_COLORS[node.type] || NODE_COLORS.task;
-  const cx = node.x + node.width / 2;
-  const cy = node.y + node.height / 2;
-  
-  let shape;
-  if (node.type === 'start' || node.type === 'end' || node.type === 'event') {
-    shape = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-    shape.setAttribute('cx', cx);
-    shape.setAttribute('cy', cy);
-    shape.setAttribute('r', node.width / 2 - 2);
-  } else if (node.type === 'gateway') {
-    shape = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
-    const points = `${cx},${node.y + 4} ${node.x + node.width - 4},${cy} ${cx},${node.y + node.height - 4} ${node.x + 4},${cy}`;
-    shape.setAttribute('points', points);
-  } else {
-    shape = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-    shape.setAttribute('x', node.x + 1);
-    shape.setAttribute('y', node.y + 1);
-    shape.setAttribute('width', node.width - 2);
-    shape.setAttribute('height', node.height - 2);
-    shape.setAttribute('rx', 4);
-  }
-  
-  shape.setAttribute('fill', colors.fill);
-  shape.setAttribute('stroke', colors.stroke);
-  shape.setAttribute('stroke-width', 1.5);
-  g.appendChild(shape);
-  
-  return g;
-}
-
-// Modal rendering
-function renderModalDiagram(flow, svgElement) {
-  renderDiagram(flow, svgElement, { isModal: true });
+/**
+ * @param {object} layout result of layoutFlow
+ * @param {{theme?: 'light'|'dark', idPrefix?: string, background?: boolean, padding?: number}} opts
+ * @returns {{svg: string, inner: string, width: number, height: number, viewBox: number[]}}
+ */
+export function renderDiagram(layout, opts = {}) {
+  const pal = PALETTES[opts.theme === 'dark' ? 'dark' : 'light'];
+  const pad = opts.padding ?? 24;
+  const markerId = `${opts.idPrefix || 'mt'}-arrow`;
+  const defs = `<defs><marker id="${markerId}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0.5 L9.5,5 L0,9.5 Z" fill="${pal.edge}"/></marker><marker id="${markerId}-open" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0.5,0.5 L9,5 L0.5,9.5" fill="none" stroke="${pal.edge}" stroke-width="1.5" stroke-linejoin="round"/></marker></defs>`;
+  const inner = `${defs}<g class="edges">${renderEdges(layout, pal, markerId)}</g><g class="nodes">${renderNodes(layout, pal, markerId, 0)}</g>`;
+  const width = layout.width + pad * 2;
+  const height = layout.height + pad * 2;
+  const viewBox = [-pad, -pad, width, height];
+  const bg = opts.background ? `<rect x="${-pad}" y="${-pad}" width="${width}" height="${height}" fill="${pal.bg}"/>` : '';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox.join(' ')}" width="${width}" height="${height}" font-family="${esc(FONT_FAMILY)}">${bg}${inner}</svg>`;
+  return { svg, inner: bg + inner, width, height, viewBox };
 }

@@ -1,0 +1,10 @@
+// odd cases: self loop, unconnected node, skip edges, long unbroken word
+start:s "Start"
+task:t1 "Supercalifragilisticexpialidocious-sized-identifier-label"
+task:t2 "Retry"
+task:t3 "Alone"
+end:e "End"
+s -> t1 -> t2 -> e
+t2 -> t2 [label: "again"]
+s -> e [label: "skip"]
+t1 -> e

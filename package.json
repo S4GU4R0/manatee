@@ -4,13 +4,19 @@
   "description": "BPMN diagrams, the chill way. A minimal web app for creating flowcharts.",
   "scripts": {
     "dev": "python3 -m http.server 3000",
-    "build": "echo 'No build step needed - static HTML'",
+    "test": "node --test tests/",
     "preview": "python3 -m http.server 3000"
   },
   "engines": {
     "node": ">=18"
   },
-  "keywords": ["bpmn", "diagrams", "flowcharts", "visualization"],
+  "keywords": [
+    "bpmn",
+    "diagrams",
+    "flowcharts",
+    "visualization"
+  ],
   "author": "",
-  "license": "MIT"
+  "license": "MIT",
+  "type": "module"
 }

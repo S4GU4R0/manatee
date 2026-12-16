@@ -1,0 +1,28 @@
+// Expense approval with parallel checks and two loops
+start:submit "Employee submits expense report with receipts attached"
+task:validate "Validate receipts"
+gateway:complete "Complete?"
+task:fix "Ask employee to fix missing items"
+gateway:amount "Over $500?"
+task:mgr "Manager approval"
+task:fin "Finance director approval for large amounts"
+gateway:approved "Approved?"
+data:policy "Travel policy"
+annotation:note "Large amounts need two sign-offs"
+event:wait "Wait 3 days"
+task:pay "Schedule payment in the next payroll run"
+end:paid "Paid"
+end:rejected "Rejected"
+
+submit -> validate -> complete
+complete -> amount [label: "Yes"]
+complete -> fix [label: "No"]
+fix -> wait -> validate
+amount -> mgr [label: "No"]
+amount -> fin [label: "Yes"]
+mgr -> approved
+fin -> approved
+approved -> pay [label: "Yes"] -> paid
+approved -> rejected [label: "No"]
+policy -> validate
+note -> fin

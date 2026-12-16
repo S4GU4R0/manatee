@@ -1,0 +1,19 @@
+start:s "Start"
+gateway:g "Route by region"
+task:a "North America"
+task:b "South America"
+task:c "Europe"
+task:d "Africa"
+task:e "Asia"
+task:f "Oceania"
+gateway:j "Join"
+end:x "End"
+s -> g
+g -> a -> j
+g -> b -> j
+g -> c -> j
+g -> d -> j
+g -> e -> j
+g -> f -> j
+j -> x
+a -> f

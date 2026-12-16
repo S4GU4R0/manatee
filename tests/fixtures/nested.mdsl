@@ -1,0 +1,22 @@
+start:a "Start"
+sub:outer "Onboard customer" {
+  start:o1 "Begin"
+  task:o2 "Create account"
+  sub:inner "Verify identity" {
+    start:i1 "Begin"
+    task:i2 "Check document"
+    gateway:i3 "Valid?"
+    task:i4 "Request new photo"
+    end:i5 "Verified"
+    i1 -> i2 -> i3
+    i3 -> i5 [label: "Yes"]
+    i3 -> i4 [label: "No"]
+    i4 -> i2
+  } -> o3
+  task:o3 "Send welcome email"
+  end:o4 "Done"
+  o1 -> o2 -> inner
+  o3 -> o4
+}
+end:z "Customer active"
+a -> outer -> z
