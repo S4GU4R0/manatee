@@ -1,820 +1,578 @@
-/**
- * Main App Logic
- * Handles editor, diagram rendering, subprocess expansion, modals
- */
+import { parseDSL, DEFAULT_DIAGRAM } from './parser.js';
+import { layoutFlow } from './layout.js';
+import { renderDiagram, FONT_FAMILY } from './renderer.js';
+import { Camera } from './camera.js';
 
-// State
-let currentDsl = DEFAULT_DIAGRAM;
-let zoomLevel = 1;
-let panX = 0;
-let panY = 0;
-let isDragging = false;
-let dragStartX = 0;
-let dragStartY = 0;
+const $ = (id) => document.getElementById(id);
+const editor = $('editor');
+const svg = $('diagram');
+const workspace = $('workspace');
+const PHONE = window.matchMedia('(max-width: 768px)');
+const DARK = window.matchMedia('(prefers-color-scheme: dark)');
 
-// Subprocess state - exposed to window for renderer access
-window.expandedSubprocesses = new Set();
-let modalNode = null;
-let modalZoomLevel = 1;
-let modalPanX = 0;
-let modalPanY = 0;
-let isModalDragging = false;
-let modalDragStartX = 0;
-let modalDragStartY = 0;
+const state = {
+  text: '',
+  flow: { nodes: [], edges: [] },
+  errors: [],
+  expanded: new Set(),
+  directionPref: localStorage.getItem('manatee.direction') || 'auto', // auto | TD | LR
+  direction: 'TD',
+  layout: null,
+  mode: 'diagram', // phone only: code | diagram
+  selected: null,
+};
 
-// Mobile view mode
-let viewMode = 'split'; // 'split', 'code', 'diagram'
-let isMobile = false;
-
-// DOM Elements
-let editor;
-let diagramSvg;
-let diagramGroup;
-let diagramPane;
-let editorPane;
-
-// Taglines
-const TAGLINES = [
-  "BPMN diagrams, the chill way",
-  "Flow charts, but make it cozy",
-  "Mermaid's laid-back cousin",
-  "Diagrams at manatee speed",
-  "Zero stress diagramming",
-  "Sea you later, complex tools",
-];
-
-// Initialize
-function init() {
-  editor = document.getElementById('editor');
-  diagramSvg = document.getElementById('diagram');
-  diagramPane = document.querySelector('.diagram-pane');
-  editorPane = document.querySelector('.editor-pane');
-
-  // Set random tagline
-  const taglineEl = document.querySelector('.tagline');
-  if (taglineEl) {
-    taglineEl.textContent = TAGLINES[Math.floor(Math.random() * TAGLINES.length)];
+// ---------- text measuring (real fonts in the browser) ----------
+const ctx = document.createElement('canvas').getContext('2d');
+const widthCache = new Map();
+function measure(text, size, weight = 500) {
+  const key = `${weight}|${size}|${text}`;
+  let w = widthCache.get(key);
+  if (w === undefined) {
+    ctx.font = `${weight} ${size}px ${FONT_FAMILY}`;
+    w = ctx.measureText(text).width;
+    if (widthCache.size > 5000) widthCache.clear();
+    widthCache.set(key, w);
   }
-
-  // Set up subprocess callbacks
-  setSubprocessCallbacks(
-    toggleSubprocess,
-    openModal
-  );
-
-  // Check mobile
-  checkMobile();
-  window.addEventListener('resize', checkMobile);
-
-  // Load from URL or default
-  const initialDsl = loadFromUrl();
-  if (initialDsl) {
-    currentDsl = initialDsl;
-    editor.value = currentDsl;
-  } else {
-    currentDsl = DEFAULT_DIAGRAM;
-    editor.value = currentDsl;
-  }
-
-  // Event listeners
-  editor.addEventListener('input', handleEditorInput);
-  
-  // Setup resizer
-  setupResizer();
-  
-  // Diagram pan/zoom
-  const container = document.querySelector('.diagram-container');
-  container.addEventListener('mousedown', handleMouseDown);
-  container.addEventListener('mousemove', handleMouseMove);
-  container.addEventListener('mouseup', handleMouseUp);
-  container.addEventListener('mouseleave', handleMouseUp);
-  container.addEventListener('wheel', handleWheel, { passive: false });
-
-  // Touch support
-  container.addEventListener('touchstart', handleTouchStart, { passive: false });
-  container.addEventListener('touchmove', handleTouchMove, { passive: false });
-  container.addEventListener('touchend', handleTouchEnd);
-
-  // File input
-  document.getElementById('file-input').addEventListener('change', handleFileUpload);
-
-  // Modal events
-  const modalContainer = document.querySelector('.modal-container');
-  if (modalContainer) {
-    modalContainer.addEventListener('mousedown', handleModalMouseDown);
-    modalContainer.addEventListener('mousemove', handleModalMouseMove);
-    modalContainer.addEventListener('mouseup', handleModalMouseUp);
-    modalContainer.addEventListener('wheel', handleModalWheel, { passive: false });
-  }
-
-  // Keyboard shortcuts
-  document.addEventListener('keydown', handleKeyDown);
-
-  // Command palette
-  const commandSearch = document.getElementById('command-search');
-  if (commandSearch) {
-    commandSearch.addEventListener('input', (e) => {
-      filterCommands(e.target.value);
-    });
-  }
-  
-  const commandPalette = document.getElementById('command-palette');
-  if (commandPalette) {
-    commandPalette.addEventListener('close', () => {
-      commandPaletteOpen = false;
-      selectedCommandIndex = 0;
-    });
-  }
-
-  // Initial render
-  updateDiagram();
+  return w;
 }
 
-function checkMobile() {
-  isMobile = window.innerWidth < 768;
-  const mobileNav = document.querySelector('.mobile-nav');
-  const editorLayout = document.querySelector('.editor-layout');
-  
-  if (isMobile) {
-    if (mobileNav) mobileNav.style.display = 'flex';
-    if (editorLayout) editorLayout.classList.add('mobile');
-    // Default to code view on mobile initially
-    if (viewMode === 'split') setViewMode('code');
-  } else {
-    if (mobileNav) mobileNav.style.display = 'none';
-    if (editorLayout) editorLayout.classList.remove('mobile');
-    setViewMode('split');
+// ---------- camera ----------
+const camera = new Camera(svg, {
+  onChange: (cam) => {
+    $('zoom-level').textContent = `${Math.round(cam.scale * 100)}%`;
+  },
+});
+camera.onAutoFit = () => {
+  // While the person hasn't moved the view, keep the diagram fitted, and let
+  // Auto direction follow the pane's shape (for example when a phone turns).
+  if (state.directionPref === 'auto' && state.flow.nodes.length) {
+    const dir = chooseDirection();
+    if (dir !== state.direction) {
+      state.direction = dir;
+      draw();
+    }
   }
+  fitView();
+};
+
+// ---------- parse, lay out, draw ----------
+function layoutFor(direction) {
+  return layoutFlow(state.flow, { direction, measure, expanded: state.expanded });
 }
 
-function setViewMode(mode) {
-  viewMode = mode;
-  const editorPane = document.querySelector('.editor-pane');
-  const diagramPane = document.querySelector('.diagram-pane');
-  
-  document.querySelectorAll('.view-btn').forEach(btn => {
-    btn.classList.remove('active');
-  });
-  document.querySelector(`.view-btn[data-mode="${mode}"]`)?.classList.add('active');
-  
-  if (mode === 'split') {
-    editorPane.style.display = 'flex';
-    diagramPane.style.display = 'flex';
-    editorPane.style.width = '50%';
-    diagramPane.style.width = '50%';
-  } else if (mode === 'code') {
-    editorPane.style.display = 'flex';
-    diagramPane.style.display = 'none';
-    editorPane.style.width = '100%';
-  } else if (mode === 'diagram') {
-    editorPane.style.display = 'none';
-    diagramPane.style.display = 'flex';
-    diagramPane.style.width = '100%';
-  }
+const PAD = 24;
+function fitScale(L) {
+  return Math.min(camera.width / (L.width + PAD * 2), camera.height / (L.height + PAD * 2));
 }
 
-function handleEditorInput(e) {
-  currentDsl = e.target.value;
-  updateDiagram();
+/** Auto: pick the direction that shows the diagram largest. Ties go to left-to-right. */
+function chooseDirection() {
+  const td = layoutFor('TD');
+  const lr = layoutFor('LR');
+  const sTD = fitScale(td);
+  const sLR = fitScale(lr);
+  // a little stickiness so the diagram doesn't flip back and forth while typing
+  const keep = state.direction === 'TD' ? sTD * 1.15 >= sLR : sLR * 1.15 >= sTD;
+  if (state.layout && keep) return state.direction;
+  return sLR >= sTD * 0.95 ? 'LR' : 'TD';
+}
+
+function parse() {
+  const { flow, errors } = parseDSL(state.text);
+  state.flow = flow;
+  state.errors = errors;
+  // forget folded/open state for subprocesses that no longer exist
+  const ids = new Set();
+  const walk = (f) => f.nodes.forEach((n) => (ids.add(n.id), n.children && walk(n.children)));
+  walk(flow);
+  state.expanded.forEach((id) => ids.has(id) || state.expanded.delete(id));
+  showProblems();
+}
+
+function draw() {
+  if (!state.flow.nodes.length) {
+    svg.innerHTML = '';
+    $('empty').hidden = false;
+    state.layout = null;
+    updateDirectionButton();
+    return;
+  }
+  $('empty').hidden = true;
+  if (state.directionPref !== 'auto') state.direction = state.directionPref;
+  const L = layoutFor(state.direction);
+  state.layout = L;
+  const { inner } = renderDiagram(L, { theme: DARK.matches ? 'dark' : 'light', idPrefix: 'mt', padding: PAD });
+  svg.innerHTML = inner;
+  svg.setAttribute('font-family', FONT_FAMILY);
+  camera.setContent({ x: -PAD, y: -PAD, w: L.width + PAD * 2, h: L.height + PAD * 2 });
+  if (state.selected) markSelected(state.selected);
+  updateDirectionButton();
+}
+
+function fitView() {
+  if (!state.layout) return;
+  camera.fit(state.direction);
+}
+
+/** Full update after the text changed. */
+function refresh({ refit = false } = {}) {
+  parse();
+  if (state.directionPref === 'auto' && state.flow.nodes.length) state.direction = chooseDirection();
+  const hadLayout = !!state.layout;
+  draw();
+  if (refit || !hadLayout || !camera.userMoved) fitView();
+  else camera.apply();
   updateUrl();
 }
 
-function updateDiagram() {
-  try {
-    const diagram = parseDSL(currentDsl);
-    const layout = layoutDiagram(diagram.flow);
-    
-    // Update node count
-    const countEl = document.getElementById('node-count');
-    countEl.textContent = `${layout.nodes.length} nodes, ${layout.edges.length} edges`;
-    
-    // Store layout for modal reference
-    window.currentLayout = layout;
-    
-    // Render
-    renderDiagram(layout, 'diagram');
-    
-    // Apply current transform
-    diagramGroup = document.getElementById('diagram-group');
-    applyTransform();
-    
-  } catch (e) {
-    console.error('Parse error:', e);
+// ---------- problems list ----------
+function showProblems() {
+  const box = $('problems');
+  const badge = $('error-badge');
+  const errs = state.errors;
+  const count = errs.filter((e) => e.severity !== 'warning').length;
+  badge.hidden = !errs.length;
+  badge.textContent = errs.length;
+  badge.className = `badge ${count ? 'error' : 'warning'}`;
+  badge.setAttribute('aria-label', `${errs.length} problem${errs.length === 1 ? '' : 's'}`);
+  if (!errs.length) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
   }
-}
-
-// Subprocess handling
-function toggleSubprocess(nodeId) {
-  if (window.expandedSubprocesses.has(nodeId)) {
-    window.expandedSubprocesses.delete(nodeId);
-  } else {
-    window.expandedSubprocesses.add(nodeId);
-  }
-  updateDiagram();
-}
-
-// Modal handling
-function openModal(node) {
-  modalNode = node;
-  modalZoomLevel = 1;
-  modalPanX = 0;
-  modalPanY = 0;
-  
-  const modal = document.getElementById('subprocess-modal');
-  const title = document.getElementById('modal-title');
-  
-  title.textContent = node.label;
-  modal.showModal();
-  
-  // Render the subprocess flow in modal
-  if (node.children) {
-    // Need to layout the nested flow
-    const nestedLayout = layoutNestedFlow(node.children);
-    
-    // Calculate proper viewBox
-    const svg = document.getElementById('modal-diagram');
-    const padding = 60;
-    const width = Math.max(nestedLayout.bounds.width + padding * 2, 400);
-    const height = Math.max(nestedLayout.bounds.height + padding * 2, 300);
-    svg.setAttribute('viewBox', `${-padding} ${-padding} ${width} ${height}`);
-    
-    renderModalDiagram(nestedLayout, 'modal-diagram');
-  }
-}
-
-function closeModal() {
-  const modal = document.getElementById('subprocess-modal');
-  modal.close();
-  modalNode = null;
-}
-
-function modalZoomIn() {
-  modalZoomLevel = Math.min(modalZoomLevel * 1.2, 4);
-  applyModalTransform();
-}
-
-function modalZoomOut() {
-  modalZoomLevel = Math.max(modalZoomLevel / 1.2, 0.25);
-  applyModalTransform();
-}
-
-function modalReset() {
-  modalZoomLevel = 1;
-  modalPanX = 0;
-  modalPanY = 0;
-  applyModalTransform();
-}
-
-function applyModalTransform() {
-  const modalGroup = document.querySelector('#modal-diagram > g');
-  if (modalGroup) {
-    modalGroup.style.transform = `translate(${modalPanX}px, ${modalPanY}px) scale(${modalZoomLevel})`;
-    modalGroup.style.transformOrigin = '0 0';
-    document.getElementById('modal-zoom-level').textContent = `${Math.round(modalZoomLevel * 100)}%`;
-  }
-}
-
-// Command palette
-const COMMANDS = [
-  { name: 'Open Command Palette', action: toggleCommandPalette, shortcut: 'Ctrl/Cmd + K' },
-  { name: 'Zoom In', action: zoomIn, shortcut: 'Ctrl/Cmd + +' },
-  { name: 'Zoom Out', action: zoomOut, shortcut: 'Ctrl/Cmd + -' },
-  { name: 'Reset Zoom', action: resetZoom, shortcut: 'Ctrl/Cmd + 0' },
-  { name: 'Fit to View', action: fitToView, shortcut: 'Ctrl/Cmd + F' },
-  { name: 'Show Help', action: toggleHelp, shortcut: '❓ Help button' },
-  { name: 'Import File', action: importFile, shortcut: '📂 Import button' },
-  { name: 'Export File', action: exportFile, shortcut: '💾 Export button' },
-  { name: 'Share Link', action: shareLink, shortcut: '🔗 Share button' },
-  { name: 'Focus Editor', action: () => document.getElementById('editor')?.focus(), shortcut: 'Click editor' },
-  { name: 'Toggle Split/Code View', action: () => setViewMode(viewMode === 'split' ? 'code' : 'split'), shortcut: 'Mobile buttons' },
-];
-
-let commandPaletteOpen = false;
-let selectedCommandIndex = 0;
-let filteredCommands = [...COMMANDS];
-
-function toggleCommandPalette() {
-  const palette = document.getElementById('command-palette');
-  if (!palette) return;
-  
-  if (palette.open) {
-    palette.close();
-    commandPaletteOpen = false;
-    selectedCommandIndex = 0;
-  } else {
-    palette.showModal();
-    commandPaletteOpen = true;
-    filteredCommands = [...COMMANDS];
-    selectedCommandIndex = 0;
-    updateCommandList();
-    const searchInput = document.getElementById('command-search');
-    if (searchInput) {
-      searchInput.value = '';
-      searchInput.focus();
-      searchInput.select();
-    }
-  }
-}
-
-function updateCommandList() {
-  const list = document.getElementById('command-list');
-  if (!list) return;
-  
-  list.innerHTML = '';
-  
-  filteredCommands.forEach((cmd, index) => {
-    const item = document.createElement('div');
-    item.className = `command-item ${index === selectedCommandIndex ? 'selected' : ''}`;
-    item.innerHTML = `
-      <div class="command-name">${cmd.name}</div>
-      <div class="command-shortcut">${cmd.shortcut}</div>
-    `;
-    item.addEventListener('click', () => executeCommand(cmd));
-    list.appendChild(item);
+  box.hidden = false;
+  box.innerHTML = '';
+  errs.slice(0, 50).forEach((e) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `problem ${e.severity === 'warning' ? 'warning' : 'error'}`;
+    const line = document.createElement('span');
+    line.className = 'line';
+    line.textContent = `Line ${e.line}`;
+    const msg = document.createElement('span');
+    msg.textContent = e.message;
+    b.append(line, msg);
+    b.addEventListener('click', () => goToLine(e.line));
+    box.append(b);
   });
 }
 
-function filterCommands(searchTerm) {
-  const term = searchTerm.toLowerCase().trim();
-  if (!term) {
-    filteredCommands = [...COMMANDS];
-  } else {
-    filteredCommands = COMMANDS.filter(cmd => 
-      cmd.name.toLowerCase().includes(term) || 
-      cmd.shortcut.toLowerCase().includes(term)
-    );
-  }
-  selectedCommandIndex = Math.min(selectedCommandIndex, filteredCommands.length - 1);
-  if (selectedCommandIndex < 0) selectedCommandIndex = 0;
-  updateCommandList();
+function goToLine(lineNo) {
+  const lines = editor.value.split('\n');
+  let start = 0;
+  for (let i = 0; i < lineNo - 1 && i < lines.length; i++) start += lines[i].length + 1;
+  const end = start + (lines[lineNo - 1] || '').length;
+  if (PHONE.matches) setMode('code');
+  editor.focus({ preventScroll: true });
+  editor.setSelectionRange(start, end);
+  // scroll the line into view
+  const lh = parseFloat(getComputedStyle(editor).lineHeight) || 20;
+  editor.scrollTop = Math.max(0, (lineNo - 3) * lh);
 }
 
-function executeCommand(cmd) {
-  toggleCommandPalette();
-  cmd.action();
-}
-
-function handleCommandPaletteKeyDown(e) {
-  if (!commandPaletteOpen) return;
-  
-  const searchInput = document.getElementById('command-search');
-  
-  // Escape closes palette (or clears search if there's text)
-  if (e.key === 'Escape') {
-    if (searchInput && searchInput.value.trim() !== '') {
-      searchInput.value = '';
-      filterCommands('');
-    } else {
-      toggleCommandPalette();
-    }
-    e.preventDefault();
-    return;
-  }
-  
-  // Handle arrow navigation regardless of focus within palette
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    e.preventDefault();
-    // Ensure search input is focused for typing
-    if (searchInput && document.activeElement !== searchInput) {
-      searchInput.focus();
-    }
-    if (filteredCommands.length === 0) return;
-    
-    if (e.key === 'ArrowDown') {
-      selectedCommandIndex = (selectedCommandIndex + 1) % filteredCommands.length;
-    } else {
-      selectedCommandIndex = (selectedCommandIndex - 1 + filteredCommands.length) % filteredCommands.length;
-    }
-    updateCommandList();
-    const selectedItem = document.querySelector('.command-item.selected');
-    if (selectedItem) {
-      selectedItem.scrollIntoView({ block: 'nearest' });
-    }
-    return;
-  }
-  
-  // Enter executes selected command
-  if (e.key === 'Enter' && filteredCommands.length > 0) {
-    e.preventDefault();
-    executeCommand(filteredCommands[selectedCommandIndex]);
-    return;
-  }
-  
-  // If palette is open but search not focused, focus search on typing
-  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-    if (searchInput) {
-      if (document.activeElement !== searchInput) {
-        searchInput.focus();
-        // If the input already has text, don't append - replace? Actually we want to start new search.
-        // But typical behavior: typing while list focused starts new search.
-        // Let's clear if the search input is not focused
-        searchInput.value = e.key;
-        filterCommands(e.key);
-      } else {
-        // Already focused, let the input handle it naturally (default behavior)
-        // We'll still filter on input event via listener
-        return;
-      }
-      e.preventDefault();
-    }
-  }
-}
-
-// Modal mouse handlers
-function handleModalMouseDown(e) {
-  if (e.target.closest('button') || e.target.closest('.diagram-node')) return;
-  isModalDragging = true;
-  modalDragStartX = e.clientX - modalPanX;
-  modalDragStartY = e.clientY - modalPanY;
-  document.getElementById('modal-diagram').style.cursor = 'grabbing';
-}
-
-function handleModalMouseMove(e) {
-  if (!isModalDragging) return;
-  modalPanX = e.clientX - modalDragStartX;
-  modalPanY = e.clientY - modalDragStartY;
-  applyModalTransform();
-}
-
-function handleModalMouseUp() {
-  isModalDragging = false;
-  document.getElementById('modal-diagram').style.cursor = 'grab';
-}
-
-function handleModalWheel(e) {
-  e.preventDefault();
-  const delta = e.deltaY > 0 ? 0.9 : 1.1;
-  modalZoomLevel = Math.min(Math.max(modalZoomLevel * delta, 0.25), 4);
-  applyModalTransform();
-}
-
-// URL handling
-function updateUrl() {
-  if (typeof window === 'undefined') return;
-  try {
-    const encoded = btoa(encodeURIComponent(currentDsl));
-    const url = new URL(window.location.href.split('?')[0]);
-    url.searchParams.set('d', encoded);
-    window.history.replaceState({}, '', url.toString());
-  } catch (e) {
-    console.error('Failed to encode URL:', e);
-  }
-}
-
-function loadFromUrl() {
-  if (typeof window === 'undefined') return null;
-  const params = new URLSearchParams(window.location.search);
-  const data = params.get('d');
-  if (data) {
-    try {
-      return decodeURIComponent(atob(data));
-    } catch {
-      return null;
+// ---------- nodes: select, open, fold ----------
+function findNode(id, L = state.layout, ox = 0, oy = 0) {
+  if (!L) return null;
+  for (const n of L.nodes) {
+    if (n.id === id) return { node: n, box: { x: n.x + ox, y: n.y + oy, w: n.w, h: n.h } };
+    if (n.expanded) {
+      const hit = findNode(id, n.child, ox + n.x + n.childOffset.x, oy + n.y + n.childOffset.y);
+      if (hit) return hit;
     }
   }
   return null;
 }
 
-// File operations
-function importFile() {
-  document.getElementById('file-input').click();
+function markSelected(id) {
+  svg.querySelectorAll('.node.selected').forEach((g) => g.classList.remove('selected'));
+  const g = svg.querySelector(`.node[data-id="${CSS.escape(id)}"]`);
+  if (g) g.classList.add('selected');
 }
 
-function handleFileUpload(e) {
-  const file = e.target.files[0];
-  if (!file) return;
+function toggleSubprocess(id) {
+  if (state.expanded.has(id)) state.expanded.delete(id);
+  else state.expanded.add(id);
+  if (state.directionPref === 'auto') state.direction = chooseDirection();
+  draw();
+  const hit = findNode(id);
+  if (hit) camera.reveal(hit.box);
+  const g = svg.querySelector(`.node[data-id="${CSS.escape(id)}"]`);
+  if (g) g.focus({ preventScroll: true });
+}
 
-  const reader = new FileReader();
-  reader.onload = (event) => {
-    const text = event.target?.result;
-    if (typeof text === 'string') {
-      editor.value = text;
-      currentDsl = text;
-      updateDiagram();
-      updateUrl();
-      showToast('File imported!');
-    }
+function activateNode(g, viaKeyboard) {
+  const id = g.dataset.id;
+  state.selected = id;
+  markSelected(id);
+  if (g.dataset.toggle) {
+    toggleSubprocess(id);
+    return;
+  }
+  const line = Number(g.dataset.line);
+  if (!line) return;
+  if (PHONE.matches && !viaKeyboard) {
+    toast(`Line ${line}. Open Code to edit it.`);
+    return;
+  }
+  goToLine(line);
+}
+
+svg.addEventListener('click', (e) => {
+  const g = e.target.closest('.node');
+  if (!g) {
+    state.selected = null;
+    markSelected('');
+    return;
+  }
+  activateNode(g, false);
+});
+
+svg.addEventListener('keydown', (e) => {
+  const g = e.target.closest && e.target.closest('.node');
+  if (g && (e.key === 'Enter' || e.key === ' ')) {
+    e.preventDefault();
+    activateNode(g, true);
+    return;
+  }
+  const step = 60;
+  const keys = {
+    ArrowLeft: () => camera.panBy(step, 0),
+    ArrowRight: () => camera.panBy(-step, 0),
+    ArrowUp: () => camera.panBy(0, step),
+    ArrowDown: () => camera.panBy(0, -step),
+    '+': () => camera.zoomAt(1.2),
+    '=': () => camera.zoomAt(1.2),
+    '-': () => camera.zoomAt(1 / 1.2),
+    _: () => camera.zoomAt(1 / 1.2),
+    0: fitView,
+    f: fitView,
+    F: fitView,
   };
-  reader.readAsText(file);
-  e.target.value = '';
+  if (keys[e.key] && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    keys[e.key]();
+  }
+});
+
+// Keep a focused step on screen when moving through steps with Tab.
+svg.addEventListener('focusin', (e) => {
+  const g = e.target.closest && e.target.closest('.node');
+  if (!g) return;
+  const hit = findNode(g.dataset.id);
+  if (hit) camera.reveal(hit.box, 32);
+});
+
+// ---------- direction ----------
+const DIR_LABEL = { auto: 'Auto', TD: 'Down', LR: 'Right' };
+function updateDirectionButton() {
+  const arrow = state.direction === 'LR' ? '→' : '↓';
+  const btn = $('direction-btn');
+  btn.textContent = state.directionPref === 'auto' ? `Auto ${arrow}` : `${arrow}`;
+  btn.setAttribute('aria-label', `Flow direction: ${DIR_LABEL[state.directionPref]}${state.directionPref === 'auto' ? `, now ${state.direction === 'LR' ? 'right' : 'down'}` : ''}. Change`);
+}
+
+function cycleDirection() {
+  const order = ['auto', 'TD', 'LR'];
+  state.directionPref = order[(order.indexOf(state.directionPref) + 1) % order.length];
+  localStorage.setItem('manatee.direction', state.directionPref);
+  state.direction = state.directionPref === 'auto' ? chooseDirection() : state.directionPref;
+  draw();
+  fitView();
+  toast(`Flow: ${DIR_LABEL[state.directionPref]}${state.directionPref === 'auto' ? ' (fits the screen)' : ''}`);
+}
+
+// ---------- phone: one pane at a time ----------
+function setMode(mode) {
+  state.mode = mode;
+  applyMode();
+}
+
+function applyMode() {
+  const phone = PHONE.matches;
+  workspace.dataset.mode = phone ? state.mode : 'split';
+  document.querySelectorAll('.view-btn').forEach((b) => b.setAttribute('aria-pressed', String(phone && b.dataset.mode === state.mode)));
+}
+document.querySelectorAll('.view-btn').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+PHONE.addEventListener('change', applyMode);
+
+// ---------- desktop: resizable split ----------
+(function setupResizer() {
+  const handle = $('resizer');
+  const setWidth = (px) => {
+    const max = workspace.clientWidth - 280;
+    const w = Math.max(220, Math.min(px, max));
+    workspace.style.setProperty('--code-width', `${w}px`);
+  };
+  handle.addEventListener('pointerdown', (e) => {
+    handle.setPointerCapture(e.pointerId);
+    const move = (ev) => setWidth(ev.clientX - workspace.getBoundingClientRect().left);
+    const up = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', up);
+      handle.removeEventListener('pointercancel', up);
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up);
+    handle.addEventListener('pointercancel', up);
+  });
+  handle.addEventListener('keydown', (e) => {
+    const cur = $('editor').closest('.pane').getBoundingClientRect().width;
+    if (e.key === 'ArrowLeft') setWidth(cur - 32);
+    else if (e.key === 'ArrowRight') setWidth(cur + 32);
+    else return;
+    e.preventDefault();
+  });
+})();
+
+// ---------- editor ----------
+let typingTimer;
+editor.addEventListener('input', () => {
+  clearTimeout(typingTimer);
+  typingTimer = setTimeout(() => {
+    state.text = editor.value;
+    refresh();
+  }, 150);
+});
+// Tab inserts two spaces in the editor; Escape then Tab leaves it.
+let escaped = false;
+editor.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    escaped = true;
+    return;
+  }
+  if (e.key === 'Tab' && !escaped && !e.shiftKey) {
+    e.preventDefault();
+    const { selectionStart: s, selectionEnd: en } = editor;
+    editor.setRangeText('  ', s, en, 'end');
+    editor.dispatchEvent(new Event('input'));
+  }
+  escaped = false;
+});
+
+// ---------- link, files ----------
+// Same format as earlier versions, so old links keep working.
+const encode = (text) => btoa(encodeURIComponent(text));
+const decode = (data) => decodeURIComponent(atob(data));
+function linkFor(text) {
+  const url = new URL(window.location.href);
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('d', encode(text));
+  return url.toString();
+}
+let urlTimer;
+function updateUrl() {
+  clearTimeout(urlTimer);
+  urlTimer = setTimeout(() => {
+    try {
+      window.history.replaceState(null, '', linkFor(state.text));
+    } catch {
+      /* very long diagrams can exceed URL limits; the editor still has the text */
+    }
+  }, 400);
+}
+function loadFromUrl() {
+  const data = new URLSearchParams(window.location.search).get('d');
+  if (!data) return null;
+  try {
+    return decode(data);
+  } catch {
+    toast('That link could not be read, so the example is shown instead.', 'error');
+    return null;
+  }
+}
+
+async function share() {
+  const url = linkFor(state.text);
+  try {
+    if (navigator.share && PHONE.matches) {
+      await navigator.share({ title: 'Manatee diagram', url });
+      return;
+    }
+    await navigator.clipboard.writeText(url);
+    toast('Link copied');
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;
+    window.prompt('Copy this link:', url);
+  }
 }
 
 function exportFile() {
-  const blob = new Blob([currentDsl], { type: 'text/plain' });
-  const url = URL.createObjectURL(blob);
+  const blob = new Blob([state.text], { type: 'text/plain' });
   const a = document.createElement('a');
-  a.href = url;
+  a.href = URL.createObjectURL(blob);
   a.download = 'diagram.manatee';
   a.click();
-  URL.revokeObjectURL(url);
-  showToast('File downloaded!');
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast('Saved diagram.manatee');
 }
 
-function shareLink() {
-  try {
-    const encoded = btoa(encodeURIComponent(currentDsl));
-    const url = new URL(window.location.href.split('?')[0]);
-    url.searchParams.set('d', encoded);
-    navigator.clipboard.writeText(url.toString());
-    showToast('Link copied to clipboard!');
-  } catch (e) {
-    console.error('Failed to copy:', e);
-    showToast('Failed to copy link', 'error');
-  }
-}
-
-// Help modal
-function toggleHelp() {
-  const modal = document.getElementById('help-modal');
-  if (modal.open) {
-    modal.close();
-  } else {
-    modal.showModal();
-  }
-}
-
-// Toast notifications
-function showToast(message, type = 'success') {
-  const toast = document.getElementById('toast');
-  toast.textContent = message;
-  toast.className = `toast show ${type}`;
-  
-  setTimeout(() => {
-    toast.classList.remove('show');
-  }, 2000);
-}
-
-// Pan/Zoom handling
-function applyTransform() {
-  if (diagramGroup) {
-    diagramGroup.style.transform = `translate(${panX}px, ${panY}px) scale(${zoomLevel})`;
-    diagramGroup.style.transformOrigin = '0 0';
-    document.getElementById('zoom-level').textContent = `${Math.round(zoomLevel * 100)}%`;
-  }
-}
-
-function handleMouseDown(e) {
-  if (e.target.closest('.diagram-node') || e.target.closest('.subprocess-btn') || e.target.closest('button')) return;
-  isDragging = true;
-  dragStartX = e.clientX - panX;
-  dragStartY = e.clientY - panY;
-  diagramSvg.style.cursor = 'grabbing';
-}
-
-function handleMouseMove(e) {
-  if (!isDragging) return;
-  panX = e.clientX - dragStartX;
-  panY = e.clientY - dragStartY;
-  applyTransform();
-}
-
-function handleMouseUp() {
-  isDragging = false;
-  diagramSvg.style.cursor = 'grab';
-}
-
-function handleWheel(e) {
-  e.preventDefault();
-  const delta = e.deltaY > 0 ? 0.9 : 1.1;
-  zoomLevel = Math.min(Math.max(zoomLevel * delta, 0.25), 4);
-  applyTransform();
-}
-
-// Touch handling
-function handleTouchStart(e) {
-  if (e.touches.length === 1) {
-    const target = e.target;
-    if (target.closest('.diagram-node') || target.closest('.subprocess-btn') || target.closest('button')) return;
-    isDragging = true;
-    dragStartX = e.touches[0].clientX - panX;
-    dragStartY = e.touches[0].clientY - panY;
-  }
-}
-
-function handleTouchMove(e) {
-  if (isDragging && e.touches.length === 1) {
-    panX = e.touches[0].clientX - dragStartX;
-    panY = e.touches[0].clientY - dragStartY;
-    applyTransform();
-  }
-}
-
-function handleTouchEnd() {
-  isDragging = false;
-}
-
-function zoomIn() {
-  zoomLevel = Math.min(zoomLevel * 1.2, 4);
-  applyTransform();
-}
-
-function zoomOut() {
-  zoomLevel = Math.max(zoomLevel / 1.2, 0.25);
-  applyTransform();
-}
-
-function resetZoom() {
-  zoomLevel = 1;
-  panX = 0;
-  panY = 0;
-  applyTransform();
-}
-
-function fitToView() {
-  if (!window.currentLayout) return;
-  
-  const diagramContainer = document.querySelector('.diagram-container');
-  if (!diagramContainer) return;
-  
-  const containerWidth = diagramContainer.clientWidth;
-  const containerHeight = diagramContainer.clientHeight;
-  const bounds = window.currentLayout.bounds;
-  
-  // Add padding (60px on each side, matching renderer's padding)
-  const padding = 60;
-  const contentWidth = bounds.width + padding * 2;
-  const contentHeight = bounds.height + padding * 2;
-  
-  // Calculate zoom to fit container
-  const zoomX = containerWidth / contentWidth;
-  const zoomY = containerHeight / contentHeight;
-  const zoom = Math.min(zoomX, zoomY, 1); // Don't zoom in more than 100%
-  
-  // Center the diagram
-  zoomLevel = Math.max(zoom, 0.25); // Minimum zoom 25%
-  panX = (containerWidth - contentWidth * zoomLevel) / 2;
-  panY = (containerHeight - contentHeight * zoomLevel) / 2;
-  
-  applyTransform();
-}
-
-function handleKeyDown(e) {
-  const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
-  const cmdKey = isMac ? e.metaKey : e.ctrlKey;
-  
-  // Command palette toggle (Cmd/Ctrl+K) - works even from input/textarea
-  if (cmdKey && e.key === 'k') {
-    e.preventDefault();
-    toggleCommandPalette();
-    return;
-  }
-  
-  // If command palette is open, let it handle keys - works even from input/textarea
-  if (commandPaletteOpen) {
-    handleCommandPaletteKeyDown(e);
-    return;
-  }
-  
-  // Only handle other shortcuts if not in text input/textarea
-  if (e.target.matches('input, textarea, [contenteditable="true"]')) return;
-  
-  // Zoom shortcuts
-  if (cmdKey) {
-    switch (e.key) {
-      case '=':
-      case '+':
-        e.preventDefault();
-        zoomIn();
-        break;
-      case '-':
-      case '_':
-        e.preventDefault();
-        zoomOut();
-        break;
-      case '0':
-        e.preventDefault();
-        resetZoom();
-        break;
-      case 'f':
-      case 'F':
-        e.preventDefault();
-        fitToView();
-        break;
-    }
-  }
-  
-  // Arrow key panning (when diagram is visible)
-  if (viewMode !== 'code' && !cmdKey && !e.altKey && !e.shiftKey) {
-    const panAmount = 30;
-    switch (e.key) {
-      case 'ArrowUp':
-        e.preventDefault();
-        panY += panAmount;
-        applyTransform();
-        break;
-      case 'ArrowDown':
-        e.preventDefault();
-        panY -= panAmount;
-        applyTransform();
-        break;
-      case 'ArrowLeft':
-        e.preventDefault();
-        panX += panAmount;
-        applyTransform();
-        break;
-      case 'ArrowRight':
-        e.preventDefault();
-        panX -= panAmount;
-        applyTransform();
-        break;
-    }
-  }
-}
-
-// Resizer functionality
-function setupResizer() {
-  const resizer = document.getElementById('resizer');
-  const editorPane = document.getElementById('editor-pane');
-  const diagramPane = document.getElementById('diagram-pane');
-  const container = document.getElementById('editor-layout');
-  
-  if (!resizer || !editorPane || !diagramPane || !container) return;
-
-  let isResizing = false;
-  let startX;
-  let startEditorWidth;
-  let startDiagramWidth;
-
-  resizer.addEventListener('mousedown', (e) => {
-    if (viewMode !== 'split' || isMobile) return;
-    isResizing = true;
-    startX = e.clientX;
-    startEditorWidth = editorPane.offsetWidth;
-    startDiagramWidth = diagramPane.offsetWidth;
-    resizer.classList.add('resizing');
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
+$('file-input').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  file.text().then((text) => {
+    editor.value = text;
+    state.text = text;
+    state.expanded.clear();
+    refresh({ refit: true });
+    toast(`Opened ${file.name}`);
   });
+  e.target.value = '';
+});
 
-  function handleResize(e) {
-    if (!isResizing) return;
-    
-    const deltaX = e.clientX - startX;
-    const newEditorWidth = startEditorWidth + deltaX;
-    const newDiagramWidth = startDiagramWidth - deltaX;
-    
-    // Enforce minimum widths (200px)
-    const containerWidth = container.offsetWidth - 12; // minus resizer width
-    const minWidth = 200;
-    const maxWidth = containerWidth - minWidth;
-    
-    const clampedEditorWidth = Math.max(minWidth, Math.min(newEditorWidth, maxWidth));
-    const ratio = clampedEditorWidth / containerWidth;
-    
-    editorPane.style.flex = `0 0 ${ratio * 100}%`;
-    diagramPane.style.flex = `0 0 ${(1 - ratio) * 100}%`;
-  }
-
-  function stopResize() {
-    if (!isResizing) return;
-    isResizing = false;
-    resizer.classList.remove('resizing');
-    document.body.style.cursor = '';
-    document.body.style.userSelect = '';
-  }
-
-  document.addEventListener('mousemove', handleResize);
-  document.addEventListener('mouseup', stopResize);
-
-  // Touch support for resizer
-  resizer.addEventListener('touchstart', (e) => {
-    if (viewMode !== 'split' || isMobile) return;
-    isResizing = true;
-    startX = e.touches[0].clientX;
-    startEditorWidth = editorPane.offsetWidth;
-    startDiagramWidth = diagramPane.offsetWidth;
-    resizer.classList.add('resizing');
-  }, { passive: true });
-
-  function handleTouchResize(e) {
-    if (!isResizing) return;
-    
-    const deltaX = e.touches[0].clientX - startX;
-    const newEditorWidth = startEditorWidth + deltaX;
-    const containerWidth = container.offsetWidth - 12;
-    const minWidth = 200;
-    const maxWidth = containerWidth - minWidth;
-    
-    const clampedEditorWidth = Math.max(minWidth, Math.min(newEditorWidth, maxWidth));
-    const ratio = clampedEditorWidth / containerWidth;
-    
-    editorPane.style.flex = `0 0 ${ratio * 100}%`;
-    diagramPane.style.flex = `0 0 ${(1 - ratio) * 100}%`;
-  }
-
-  function stopTouchResize() {
-    if (!isResizing) return;
-    isResizing = false;
-    resizer.classList.remove('resizing');
-  }
-
-  document.addEventListener('touchmove', handleTouchResize, { passive: true });
-  document.addEventListener('touchend', stopTouchResize);
+// ---------- toast ----------
+let toastTimer;
+function toast(message, type = 'ok') {
+  const t = $('toast');
+  t.textContent = message;
+  t.className = `show ${type}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.className = ''), 2600);
 }
 
-// Start
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', init);
-} else {
-  init();
+// ---------- commands ----------
+const COMMANDS = [
+  { id: 'fit', name: 'Fit diagram to screen', keys: 'F', run: fitView },
+  { id: 'zoom-in', name: 'Zoom in', keys: '+', run: () => camera.zoomAt(1.2) },
+  { id: 'zoom-out', name: 'Zoom out', keys: '-', run: () => camera.zoomAt(1 / 1.2) },
+  { id: 'direction', name: 'Change flow direction (Auto, down, right)', run: cycleDirection },
+  { id: 'open-all', name: 'Open all subprocesses', run: () => setAllSubprocesses(true) },
+  { id: 'fold-all', name: 'Fold all subprocesses', run: () => setAllSubprocesses(false) },
+  { id: 'import', name: 'Open a file', run: () => $('file-input').click() },
+  { id: 'export', name: 'Save as a file', run: exportFile },
+  { id: 'share', name: 'Copy share link', run: share },
+  { id: 'example', name: 'Load the example diagram', run: loadExample },
+  { id: 'code', name: 'Go to the code', run: () => (PHONE.matches ? setMode('code') : editor.focus()) },
+  { id: 'diagram', name: 'Go to the diagram', run: () => (PHONE.matches && setMode('diagram'), svg.focus()) },
+  { id: 'help', name: 'Help', run: () => $('help-modal').showModal() },
+];
+const byCmd = Object.fromEntries(COMMANDS.map((c) => [c.id, c]));
+byCmd.palette = { run: openPalette };
+
+function setAllSubprocesses(open) {
+  state.expanded.clear();
+  if (open) {
+    const walk = (f) => f.nodes.forEach((n) => n.type === 'subprocess' && n.children && n.children.nodes.length && (state.expanded.add(n.id), walk(n.children)));
+    walk(state.flow);
+  }
+  if (state.directionPref === 'auto') state.direction = chooseDirection();
+  draw();
+  fitView();
 }
+
+function loadExample() {
+  if (state.text.trim() && state.text !== DEFAULT_DIAGRAM && !window.confirm('Replace your diagram with the example?')) return;
+  editor.value = DEFAULT_DIAGRAM;
+  state.text = DEFAULT_DIAGRAM;
+  state.expanded.clear();
+  refresh({ refit: true });
+}
+
+let paletteItems = [];
+let paletteIndex = 0;
+function renderPalette() {
+  const q = $('command-search').value.toLowerCase().trim();
+  paletteItems = COMMANDS.filter((c) => !q || c.name.toLowerCase().includes(q));
+  paletteIndex = Math.min(paletteIndex, Math.max(0, paletteItems.length - 1));
+  const list = $('command-list');
+  list.innerHTML = '';
+  paletteItems.forEach((c, i) => {
+    const li = document.createElement('li');
+    li.role = 'option';
+    li.id = `cmd-${c.id}`;
+    li.setAttribute('aria-selected', String(i === paletteIndex));
+    li.textContent = c.name;
+    if (c.keys) {
+      const k = document.createElement('kbd');
+      k.textContent = c.keys;
+      li.append(k);
+    }
+    li.addEventListener('click', () => runFromPalette(c));
+    list.append(li);
+  });
+  $('command-search').setAttribute('aria-activedescendant', paletteItems[paletteIndex] ? `cmd-${paletteItems[paletteIndex].id}` : '');
+}
+function openPalette() {
+  const d = $('command-palette');
+  if (d.open) return d.close();
+  $('command-search').value = '';
+  paletteIndex = 0;
+  renderPalette();
+  d.showModal();
+  // on a phone, don't pop the keyboard up over the list
+  if (!PHONE.matches) $('command-search').focus();
+  else $('command-list').firstElementChild?.focus?.();
+}
+function runFromPalette(c) {
+  $('command-palette').close();
+  c.run();
+}
+$('command-search').addEventListener('input', () => {
+  paletteIndex = 0;
+  renderPalette();
+});
+$('command-search').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown') paletteIndex = Math.min(paletteIndex + 1, paletteItems.length - 1);
+  else if (e.key === 'ArrowUp') paletteIndex = Math.max(paletteIndex - 1, 0);
+  else if (e.key === 'Enter') {
+    if (paletteItems[paletteIndex]) runFromPalette(paletteItems[paletteIndex]);
+    e.preventDefault();
+    return;
+  } else return;
+  e.preventDefault();
+  renderPalette();
+  const sel = $('command-list').children[paletteIndex];
+  if (sel) sel.scrollIntoView({ block: 'nearest' });
+});
+
+document.querySelectorAll('[data-cmd]').forEach((b) =>
+  b.addEventListener('click', () => {
+    const c = byCmd[b.dataset.cmd];
+    if (c) c.run();
+  }),
+);
+document.querySelectorAll('dialog [data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
+document.querySelectorAll('dialog').forEach((d) =>
+  d.addEventListener('click', (e) => {
+    if (e.target === d) d.close(); // tap outside closes
+  }),
+);
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    openPalette();
+  }
+});
+
+// ---------- theme ----------
+DARK.addEventListener('change', () => {
+  draw();
+  camera.apply();
+});
+
+// ---------- start ----------
+function start() {
+  const fromUrl = loadFromUrl();
+  state.text = fromUrl ?? DEFAULT_DIAGRAM;
+  editor.value = state.text;
+  applyMode();
+  // wait one frame so the panes have their real size before fitting
+  requestAnimationFrame(() => {
+    parse();
+    if (state.directionPref === 'auto' && state.flow.nodes.length) state.direction = chooseDirection();
+    draw();
+    fitView();
+  });
+}
+document.fonts && document.fonts.ready.then(() => widthCache.clear());
+start();
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('Offline mode is not available:', err));
+  });
+}
+
+// for tests and the console
+window.manatee = { state, camera, refresh, fitView };

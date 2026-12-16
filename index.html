@@ -1,247 +1,140 @@
-/<!DOCTYPE html>
-<html lang="en" data-theme="light">
+<!DOCTYPE html>
+<html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Manatee — BPMN Diagrams, the chill way</title>
-  
-  <!-- Pico CSS -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
-  
-  <!-- Custom styles -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#13171f" media="(prefers-color-scheme: dark)">
+  <title>Manatee: BPMN diagrams, the chill way</title>
+  <link rel="stylesheet" href="vendor/pico/pico.min.css">
   <link rel="stylesheet" href="src/styles.css">
-  
-  <!-- Icon (generated via: npx emojico 🦭) -->
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=2">             
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="manifest" href="manifest.webmanifest">
 </head>
 <body>
-  <main class="container-fluid">
-    <!-- Header -->
-    <header class="manatee-header">
-      <nav>
-        <ul>
-          <li>
-            <div class="logo-container">
-              <span class="logo-icon">🦭</span>
-              <span class="logo-text">Manatee</span>
-            </div>
-            <div>
-              <span class="tagline">BPMN diagrams, the chill way</span>
-            </div>
-          </li>
-        </ul>
-        <ul>
-          <li>
-            <button class="outline" onclick="importFile()">📂 Import</button>
-          </li>
-          <li>
-            <button class="outline" onclick="exportFile()">💾 Export</button>
-          </li>
-          <li>
-            <button class="outline" onclick="shareLink()">🔗 Share</button>
-          </li>
-          <li>
-            <button class="outline" onclick="toggleCommandPalette()">⌘ K</button>
-          </li>
-          <li>
-            <button class="secondary" onclick="toggleHelp()">❓ Help</button>
-          </li>
-        </ul>
-      </nav>
-    </header>
-
-    <!-- Main content -->
-    <div class="editor-layout" id="editor-layout">
-      <!-- Editor pane -->
-      <section class="editor-pane" id="editor-pane">
-        <nav aria-label="breadcrumb" class="pane-header">
-          <ul>
-            <li><span class="pane-title">🌊 DSL Code</span></li>
-          </ul>
-        </nav>
-        <textarea 
-          id="editor" 
-          placeholder="// Start your diagram here...&#10;start:start &quot;Begin here&quot;&#10;task:process &quot;Do something&quot;&#10;end:end &quot;Done&quot;&#10;&#10;start -> process -> end"
-          spellcheck="false"
-        ></textarea>
-      </section>
-
-      <!-- Resizer -->
-      <div class="resizer" id="resizer" title="Drag to resize panes">
-        <div class="resizer-grip">⋮⋮</div>
-      </div>
-
-      <!-- Diagram pane -->
-      <section class="diagram-pane" id="diagram-pane">
-        <nav aria-label="breadcrumb" class="pane-header">
-          <ul>
-            <li><span class="pane-title">📊 Diagram</span></li>
-            <li id="node-count" class="dim">0 nodes, 0 edges</li>
-          </ul>
-        </nav>
-        <div class="diagram-container">
-          <svg id="diagram"></svg>
-          <div class="zoom-controls">
-            <button onclick="zoomIn()" title="Zoom in">+</button>
-            <button onclick="zoomOut()" title="Zoom out">−</button>
-            <button onclick="resetZoom()" title="Reset view">⟲</button>
-          </div>
-          <div class="zoom-indicator">
-            <span id="zoom-level">100%</span>
-          </div>
-        </div>
-      </section>
+  <header class="app-header">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">🦭</span>
+      <span class="name">Manatee</span>
+      <span class="tagline">BPMN diagrams, the chill way</span>
     </div>
 
-    <!-- Mobile bottom navigation -->
-    <nav class="mobile-nav">
-      <button class="view-btn" data-mode="code" onclick="setViewMode('code')">
-        🌊 Code
-      </button>
-      <button class="view-btn" data-mode="diagram" onclick="setViewMode('diagram')">
-        📊 Diagram
-      </button>
+    <div class="view-switch" role="group" aria-label="Show">
+      <button type="button" class="view-btn" data-mode="code" aria-pressed="false">Code<span class="badge" id="error-badge" hidden></span></button>
+      <button type="button" class="view-btn" data-mode="diagram" aria-pressed="true">Diagram</button>
+    </div>
+
+    <nav class="actions" aria-label="File">
+      <button type="button" class="ghost wide-only" data-cmd="import" title="Open a .manatee file"><span aria-hidden="true">📂</span><span class="label">Open</span></button>
+      <button type="button" class="ghost wide-only" data-cmd="export" title="Save as a .manatee file"><span aria-hidden="true">💾</span><span class="label">Save</span></button>
+      <button type="button" class="ghost" data-cmd="share" title="Copy a link with this diagram in it"><span aria-hidden="true">🔗</span><span class="label">Share</span></button>
+      <button type="button" class="ghost" data-cmd="palette" title="All commands (Ctrl or Cmd + K)"><span aria-hidden="true" class="wide-only">⌘</span><span aria-hidden="true" class="narrow-only">⋯</span><span class="label">Commands</span></button>
+      <button type="button" class="ghost wide-only" data-cmd="help" title="Help"><span aria-hidden="true">?</span><span class="label">Help</span></button>
     </nav>
+  </header>
+
+  <main class="workspace" id="workspace" data-mode="split">
+    <section class="pane code-pane" aria-label="Diagram code">
+      <label for="editor" class="visually-hidden">Diagram code</label>
+      <textarea id="editor" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"
+        placeholder='start:begin "Begin here"&#10;task:work "Do something"&#10;end:done "Done"&#10;&#10;begin -> work -> done'></textarea>
+      <div class="problems" id="problems" role="status" aria-live="polite" hidden></div>
+    </section>
+
+    <div class="resizer" id="resizer" role="separator" aria-orientation="vertical" aria-label="Resize panes" tabindex="0"></div>
+
+    <section class="pane diagram-pane" aria-label="Diagram">
+      <svg id="diagram" tabindex="0" role="group" aria-label="Diagram. Arrow keys move, plus and minus zoom, F fits, Tab moves between steps."></svg>
+      <div class="empty" id="empty" hidden>Nothing to draw yet. Add a step in the code, for example <code>task:a "Do something"</code>.</div>
+      <div class="toolbar" role="toolbar" aria-label="View">
+        <button type="button" data-cmd="direction" id="direction-btn" title="Flow direction">Auto ↓</button>
+        <button type="button" data-cmd="zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
+        <button type="button" data-cmd="fit" id="zoom-level" title="Fit to screen" aria-label="Fit to screen">100%</button>
+        <button type="button" data-cmd="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
+      </div>
+    </section>
   </main>
 
-  <!-- Help modal -->
   <dialog id="help-modal">
     <article>
       <header>
-        <button aria-label="Close" rel="prev" onclick="toggleHelp()"></button>
-        <h2>🦭 Welcome to Manatee!</h2>
+        <button aria-label="Close" rel="prev" data-close></button>
+        <h2>Manatee</h2>
       </header>
-      
-      <p>Create beautiful BPMN diagrams with a simple, chill DSL. Works offline, no account needed.</p>
-      
-      <h3>🌊 Basic Syntax</h3>
-      <pre><code>// Define nodes: type:id "Label"
-start:start "Begin Here"
-task:process "Do Something"
-end:end "All Done"
+      <p>Write a process as text and Manatee draws it as a BPMN diagram. Everything stays in your browser and works offline.</p>
 
-// Connect them: from -> to
-start -> process -> end</code></pre>
+      <h3>Steps and arrows</h3>
+      <pre><code>// a step: type:id "Label"
+start:begin "Begin here"
+task:work "Do something"
+end:done "All done"
 
-      <h3>🎨 Node Types</h3>
-      <ul>
-        <li><code>start</code> — Start event (green circle)</li>
-        <li><code>end</code> — End event (red circle)</li>
-        <li><code>task</code> — Activity (rounded rectangle)</li>
-        <li><code>gateway</code> — Decision (diamond)</li>
-        <li><code>sub</code> or <code>subprocess</code> — Expandable subprocess</li>
-        <li><code>event</code> — Intermediate event</li>
+// arrows: from -> to (chains are fine)
+begin -> work -> done</code></pre>
+
+      <h3>Step types</h3>
+      <ul class="types">
+        <li><code>start</code> start event: thin circle</li>
+        <li><code>end</code> end event: thick circle</li>
+        <li><code>event</code> event in the middle of a flow: double circle</li>
+        <li><code>task</code> task: rounded box</li>
+        <li><code>gateway</code> decision: diamond</li>
+        <li><code>sub</code> subprocess: rounded box with its own steps</li>
+        <li><code>data</code> data or a document: page with a folded corner</li>
+        <li><code>annotation</code> note: open bracket, joined by a dotted line</li>
       </ul>
 
-      <h3>💨 Decision Labels</h3>
-      <pre><code>gateway:check "Is it good?"
-check -> yesPath [label: "Yes"]
-check -> noPath [label: "No"]</code></pre>
+      <h3>Labels on arrows</h3>
+      <pre><code>gateway:ok "Is it good?"
+ok -> ship [label: "Yes"]
+ok -> fix [label: "No"]</code></pre>
 
-      <h3>📦 Subprocesses</h3>
-      <pre><code>sub:checkout "Checkout Flow" {
-  start:begin "Start"
+      <h3>Subprocesses</h3>
+      <pre><code>sub:checkout "Checkout" {
+  start:s "Start"
   task:pay "Pay"
-  end:done "Done"
-  
-  begin -> pay -> done
-}</code></pre>
-      <p><strong>+</strong> to expand inline, <strong>⤢</strong> to zoom in!</p>
+  end:e "Paid"
+  s -> pay -> e
+} -> thanks</code></pre>
+      <p>Tap the <strong>+</strong> on a subprocess, or focus it and press <kbd>Enter</kbd>, to open it in place. Arrows can't cross into or out of a subprocess; connect to the subprocess itself.</p>
 
-      <h3>🔗 Sharing</h3>
-      <p>Hit the Share button to copy a URL with your diagram embedded. Send it to anyone!</p>
-
-      <h3>⌨️ Keyboard Shortcuts</h3>
+      <h3>Viewing</h3>
       <ul>
-        <li><kbd>Ctrl/Cmd</kbd> + <kbd>K</kbd> — Open command palette</li>
-        <li><kbd>Ctrl/Cmd</kbd> + <kbd>+</kbd> / <kbd>-</kbd> — Zoom in/out</li>
-        <li><kbd>Ctrl/Cmd</kbd> + <kbd>0</kbd> — Reset zoom</li>
-        <li><kbd>Ctrl/Cmd</kbd> + <kbd>F</kbd> — Fit diagram to view</li>
-        <li><kbd>Arrow keys</kbd> — Pan diagram (when diagram pane focused)</li>
-        <li><kbd>Tab</kbd> — Navigate between nodes</li>
-        <li><kbd>Enter</kbd> — Activate focused node</li>
+        <li>Drag to move. Pinch, or use the wheel, to zoom.</li>
+        <li>The arrow button switches the flow: <strong>Auto</strong> picks what fits the screen, or fix it to down (↓) or right (→).</li>
+        <li>Tap a step to find its line in the code.</li>
       </ul>
 
-      <footer>
-        <small>Made with love by the sea • Manatee v1.1.0</small>
-      </footer>
+      <h3>Keyboard</h3>
+      <ul>
+        <li><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>K</kbd>: all commands</li>
+        <li>With the diagram focused: arrow keys move, <kbd>+</kbd> and <kbd>-</kbd> zoom, <kbd>0</kbd> or <kbd>F</kbd> fits</li>
+        <li><kbd>Tab</kbd> moves between steps; <kbd>Enter</kbd> opens or folds a subprocess, or shows a step's line in the code</li>
+      </ul>
+
+      <h3>Sharing</h3>
+      <p>Share copies a link with the whole diagram inside it. Nothing is uploaded.</p>
+      <footer><small>Manatee 1.2.0</small></footer>
     </article>
   </dialog>
 
-  <!-- Subprocess modal -->
-  <dialog id="subprocess-modal" class="subprocess-modal">
-    <article class="modal-article">
-      <header class="modal-header">
-        <div class="modal-title-row">
-          <span class="modal-icon">📦</span>
-          <h3 id="modal-title">Subprocess</h3>
-        </div>
-        <button aria-label="Close" rel="prev" onclick="closeModal()"></button>
-      </header>
-      
-      <div class="modal-container">
-        <svg id="modal-diagram"></svg>
-        
-        <div class="modal-zoom-controls">
-          <button onclick="modalZoomIn()" title="Zoom in">+</button>
-          <button onclick="modalZoomOut()" title="Zoom out">−</button>
-          <button onclick="modalReset()" title="Reset view">⟲</button>
-        </div>
-        
-        <div class="modal-zoom-indicator">
-          <span id="modal-zoom-level">100%</span>
-        </div>
-      </div>
-    </article>
-  </dialog>
-
-  <!-- Command palette -->
   <dialog id="command-palette">
-    <article class="command-palette-article">
+    <article>
       <header>
-        <button aria-label="Close" rel="prev" onclick="toggleCommandPalette()"></button>
-        <h2>⌨️ Command Palette</h2>
+        <button aria-label="Close" rel="prev" data-close></button>
+        <h2>Commands</h2>
       </header>
-      
-      <div class="command-search">
-        <input 
-          type="search" 
-          id="command-search" 
-          placeholder="Type to search commands..." 
-          autocomplete="off"
-          spellcheck="false"
-        >
-      </div>
-      
-      <div class="command-list" id="command-list">
-        <!-- Commands will be populated by JavaScript -->
-      </div>
-      
-      <footer class="command-footer">
-        <small>Press <kbd>↑</kbd> <kbd>↓</kbd> to navigate, <kbd>Enter</kbd> to execute, <kbd>Esc</kbd> to close</small>
-      </footer>
+      <input type="search" id="command-search" placeholder="Type to filter" autocomplete="off" spellcheck="false"
+        role="combobox" aria-controls="command-list" aria-expanded="true">
+      <ul class="command-list" id="command-list" role="listbox" aria-label="Commands"></ul>
     </article>
   </dialog>
 
-  <!-- Toast notification -->
   <div id="toast" role="status" aria-live="polite"></div>
+  <input type="file" id="file-input" accept=".manatee,.txt,text/plain" hidden>
 
-  <!-- Hidden file input -->
-  <input type="file" id="file-input" accept=".manatee,.txt" style="display:none">
-
-  <!-- Scripts -->
-  <script src="src/parser.js"></script>
-  <script src="src/layout.js"></script>
-  <script src="src/renderer.js"></script>
-  <script src="src/app.js"></script>
-  
-  <!-- Service Worker -->
-  <script>
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('src/sw.js')
-        .then(() => console.log('SW registered'))
-        .catch(console.error);
-    }
-  </script>
+  <script type="module" src="src/app.js"></script>
 </body>
 </html>

@@ -1,0 +1,11 @@
+{
+  "name": "Manatee",
+  "short_name": "Manatee",
+  "description": "BPMN diagrams, the chill way",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [{ "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

@@ -4,7 +4,7 @@
   "description": "BPMN diagrams, the chill way. A minimal web app for creating flowcharts.",
   "scripts": {
     "dev": "python3 -m http.server 3000",
-    "test": "node --test tests/",
+    "test": "node --test tests/*.test.mjs",
     "preview": "python3 -m http.server 3000"
   },
   "engines": {
