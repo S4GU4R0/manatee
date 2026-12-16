@@ -10,12 +10,19 @@ const workspace = $('workspace');
 const PHONE = window.matchMedia('(max-width: 768px)');
 const DARK = window.matchMedia('(prefers-color-scheme: dark)');
 
+// Storage can be blocked (private browsing, sandboxed frames, strict privacy
+// settings); then the choice just lasts for this visit.
+const store = {
+  get(key) { try { return window.localStorage.getItem(key); } catch { return null; } },
+  set(key, value) { try { window.localStorage.setItem(key, value); } catch { /* not saved */ } },
+};
+
 const state = {
   text: '',
   flow: { nodes: [], edges: [] },
   errors: [],
   expanded: new Set(),
-  directionPref: localStorage.getItem('manatee.direction') || 'auto', // auto | TD | LR
+  directionPref: store.get('manatee.direction') || 'auto', // auto | TD | LR
   direction: 'TD',
   layout: null,
   mode: 'diagram', // phone only: code | diagram
@@ -275,7 +282,7 @@ function updateDirectionButton() {
 function cycleDirection() {
   const order = ['auto', 'TD', 'LR'];
   state.directionPref = order[(order.indexOf(state.directionPref) + 1) % order.length];
-  localStorage.setItem('manatee.direction', state.directionPref);
+  store.set('manatee.direction', state.directionPref);
   state.direction = state.directionPref === 'auto' ? chooseDirection() : state.directionPref;
   draw();
   fitView();
@@ -570,7 +577,11 @@ start();
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('Offline mode is not available:', err));
+    try {
+      navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('Offline mode is not available:', err));
+    } catch (err) {
+      console.warn('Offline mode is not available:', err);
+    }
   });
 }
 
