@@ -8,6 +8,9 @@
   --mt-border: var(--pico-muted-border-color);
   --mt-surface: var(--pico-background-color);
   --mt-raised: var(--pico-card-background-color);
+  /* Pico gives every button its own --pico-color (white, for filled buttons), so
+     transparent buttons take the page text color from here instead. */
+  --mt-text: var(--pico-color);
 }
 
 html,
@@ -88,7 +91,7 @@ body {
 button.ghost {
   background: transparent;
   border-color: transparent;
-  color: var(--pico-color);
+  color: var(--mt-text);
 }
 
 button.ghost:hover,
@@ -108,7 +111,7 @@ button.ghost:focus-visible {
 .view-switch .view-btn {
   background: transparent;
   border: 0;
-  color: var(--pico-color);
+  color: var(--mt-text);
   min-height: 2.25rem;
   padding: 0.25rem 0.75rem;
 }
@@ -197,7 +200,7 @@ button.ghost:focus-visible {
   line-height: 1.4;
   background: transparent;
   border: 0;
-  color: var(--pico-color);
+  color: var(--mt-text);
 }
 
 .problem:hover,
@@ -306,7 +309,7 @@ button.ghost:focus-visible {
   font-variant-numeric: tabular-nums;
   background: transparent;
   border: 0;
-  color: var(--pico-color);
+  color: var(--mt-text);
 }
 
 .toolbar button:hover,

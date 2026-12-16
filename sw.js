@@ -6,7 +6,7 @@
  * Files are served from the cache straight away and refreshed in the
  * background, so a new version shows up on the next visit.
  */
-const VERSION = 'manatee-v3';
+const VERSION = 'manatee-v4';
 const FILES = [
   './',
   'index.html',
