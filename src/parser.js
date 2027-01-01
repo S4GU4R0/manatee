@@ -1,13 +1,16 @@
 /**
  * Manatee DSL parser.
  *
- *   type:id "Label"                 define a node
- *   type:id "Label" -> other        define a node and connect it
- *   a -> b -> c                     connect nodes (a chain)
- *   a -> b [label: "Yes"]           label the arrow into b
- *   sub:id "Label" {  ...  }        subprocess with its own nodes and arrows
+ *   a -> b -> c                     steps, connected in a chain
+ *   a "Label" -> b "Label"          the same, with words to show
+ *   a -> b [Yes]                    label the arrow into b
+ *   a "Label" { ... }               subprocess with its own steps and arrows
  *   } -> next                       close a subprocess and connect it
+ *   type:a "Label"                  set the type instead of having it worked out
  *   // comment
+ *
+ * A step needs no type: inferType() reads it from the arrows. A step needs no line
+ * of its own either: naming it in an arrow is enough.
  *
  * parseDSL never throws. Problems come back in `errors`, each with a line number,
  * and everything that could be understood is still returned.
@@ -19,30 +22,21 @@ const TYPE_ALIASES = { sub: 'subprocess' };
 // Ids: letters, digits, underscore, and hyphens inside (my-task). A hyphen may not
 // start or end an id, so `a->b` and `a -> b` both read as an arrow.
 const ID = '[\\p{L}\\p{N}_](?:[\\p{L}\\p{N}_-]*[\\p{L}\\p{N}_])?';
-const ID_RE = new RegExp(`^${ID}$`, 'u');
-const NODE_RE = new RegExp(`^([A-Za-z]+):(${ID})(?:\\s+"([^"]*)")?\\s*(.*)$`, 'u');
-const TARGET_RE = new RegExp(`^(${ID})\\s*(?:\\[\\s*label\\s*:\\s*"([^"]*)"\\s*\\])?$`, 'u');
+// [type:]id ["Label"], then whatever is left on that part of the line
+const STEP_RE = new RegExp(`^(?:([A-Za-z]+):)?(${ID})(?:\\s+"([^"]*)")?\\s*(.*)$`, 'u');
+// [Yes], ["Yes"] or the longer [label: "Yes"]
+const ARROW_LABEL_RE = /^\[\s*(?:label\s*:\s*)?(?:"([^"]*)"|([^"\]]*?))\s*\]$/;
 
 export const DEFAULT_DIAGRAM = `// Order handling
-start:start "Order received"
-task:check "Check stock"
-gateway:inStock "In stock?"
-task:pack "Pack the order"
-task:reorder "Reorder from supplier"
-sub:ship "Ship it" {
-  start:s "Packed"
-  task:label "Print label"
-  task:pickup "Hand to carrier"
-  end:e "Shipped"
-  s -> label -> pickup -> e
-}
-end:done "Order complete"
-
-start -> check -> inStock
-inStock -> pack [label: "Yes"]
-inStock -> reorder [label: "No"]
+order "Order received" -> check "Check stock"
+check -> inStock "In stock?"
+inStock -> pack "Pack the order" [Yes]
+inStock -> reorder "Reorder from supplier" [No]
 reorder -> check
-pack -> ship -> done`;
+
+pack -> ship "Ship it" {
+  packed -> printLabel -> handToCarrier -> shipped
+} -> done "Order complete"`;
 
 /** Remove a trailing // comment that is not inside quotes. */
 function stripComment(line) {
@@ -78,9 +72,54 @@ function splitArrows(text) {
   return parts;
 }
 
-/** True when the line has an arrow outside quotes. */
-function hasArrow(text) {
-  return splitArrows(text).length > 1;
+/** Words for a step that was given none: packOrder and pack_order read "Pack order". */
+function labelFromId(id) {
+  const words = id
+    .replace(/[_-]+/g, ' ')
+    .replace(/(\p{Ll}|\p{N})(\p{Lu})(?=\p{Ll})/gu, (_, before, capital) => `${before} ${capital.toLowerCase()}`)
+    .replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2')
+    .replace(/(\p{Lu})(\p{Lu})(?=\p{Ll})/gu, (_, before, capital) => `${before} ${capital.toLowerCase()}`)
+    .trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : id;
+}
+
+/** True when two ids look like one id with a typo: one letter added, missing, changed or swapped. */
+function looksLikeTypo(a, b) {
+  if (a.toLowerCase() === b.toLowerCase()) return true;
+  if (Math.min(a.length, b.length) < 4) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  let j = 0;
+  while (j < Math.min(a.length, b.length) - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
+  const x = a.slice(i, a.length - j);
+  const y = b.slice(i, b.length - j);
+  if (/\p{N}/u.test(x + y)) return false; // step1 and step2 are two steps
+  return (x.length <= 1 && y.length <= 1) || (x.length === 2 && x === y[1] + y[0]);
+}
+
+const isFlowNode = (n) => n.type !== 'data' && n.type !== 'annotation';
+
+/**
+ * Work out the type of a step that was written without one.
+ *   holds steps in { }                                 -> subprocess
+ *   several ways out, and asks a question or labels them -> gateway
+ *   nothing leads to it                                -> start
+ *   nothing follows it                                 -> end
+ *   several ways out                                   -> gateway
+ *   anything else, or not connected                    -> task
+ * Arrows to notes and data, and from a step to itself, don't make it a beginning or an end.
+ */
+function inferType(node, flowEdges) {
+  if (node.children) return 'subprocess';
+  const out = flowEdges.filter((e) => e.from === node.id);
+  const before = flowEdges.some((e) => e.to === node.id && e.from !== node.id);
+  const after = out.some((e) => e.to !== node.id);
+  if (!before && !after) return 'task';
+  const splits = new Set(out.map((e) => e.to)).size > 1;
+  if (splits && (/\?\s*$/.test(node.label) || out.some((e) => e.label))) return 'gateway';
+  if (!before) return 'start';
+  if (!after) return 'end';
+  return splits ? 'gateway' : 'task';
 }
 
 function newScope(owner) {
@@ -98,30 +137,113 @@ export function parseDSL(text) {
   const root = newScope(null);
   const stack = [root];
   const allNodes = new Map(); // id -> { node, scope }
-  let lastSubprocess = null; // subprocess defined on the previous statement, waiting for "{"
+  let braceOwner = null; // step at the end of the previous line, which a "{" line would open
+  const firstSeen = new Map(); // id -> how many names came before it in the text
   let edgeSeq = 0;
 
   const scope = () => stack[stack.length - 1];
 
-  const addChain = (fromId, segments, lineNo) => {
-    let from = fromId;
-    for (const seg of segments) {
-      if (!seg) {
-        err(lineNo, 'An arrow "->" needs a node id after it.');
-        return;
-      }
-      const m = seg.match(TARGET_RE);
-      if (!m) {
-        if (seg.includes('[')) err(lineNo, `Can't read "${seg}". An arrow label looks like: b [label: "Yes"]`);
-        else err(lineNo, `"${seg}" is not a node id. Ids use letters, digits, _ and -.`);
-        return;
-      }
-      const [, to, label] = m;
-      const edge = { id: `e${++edgeSeq}`, from, to, line: lineNo };
-      if (label) edge.label = label;
-      scope().edges.push(edge);
-      from = to;
+  const addNode = (sc, id, type, label, line) => {
+    // type stays null until the arrows are known, see inferType
+    const node = { id, type, label: label || labelFromId(id), line };
+    if (type === 'subprocess') node.children = newScope(node);
+    sc.nodes.push(node);
+    allNodes.set(id, { node, scope: sc });
+    return node;
+  };
+
+  /** Read `[type:]id ["Label"] [arrow label]`. Returns null after reporting what is wrong. */
+  const readStep = (part, lineNo, { afterArrow }) => {
+    if (!part) {
+      err(lineNo, afterArrow ? 'An arrow "->" needs a step after it.' : 'An arrow "->" needs a step before it.');
+      return null;
     }
+    const m = part.match(STEP_RE);
+    if (!m) {
+      err(lineNo, `"${part}" is not a step. A step looks like: pack "Pack the order". Names use letters, digits, _ and -.`);
+      return null;
+    }
+    const [, typeRaw, id, label, rest] = m;
+    const type = typeRaw ? TYPE_ALIASES[typeRaw] || typeRaw : null;
+    if (type && !NODE_TYPES.includes(type)) {
+      err(lineNo, `Unknown step type "${typeRaw}". Use one of: start, end, task, gateway, event, data, annotation, sub. Or leave it out.`);
+      return null;
+    }
+    const step = { id, type, label };
+    if (!firstSeen.has(id)) firstSeen.set(id, firstSeen.size);
+    if (!rest) return step;
+    const arrowLabel = rest.match(ARROW_LABEL_RE);
+    if (arrowLabel && afterArrow) {
+      step.arrowLabel = arrowLabel[1] ?? arrowLabel[2];
+      return step;
+    }
+    if (arrowLabel) err(lineNo, `${rest} labels an arrow, so it goes after the step the arrow points to: a -> b ${rest}`);
+    else if (rest.startsWith('[')) err(lineNo, `Can't read ${rest}. An arrow label looks like: a -> b [Yes]`);
+    else err(lineNo, `Can't read "${rest}" after "${id}". Words to show go in quotes: ${id} "Label"`);
+    return null;
+  };
+
+  /** Add the step if this is where it is described (it has a type or words). */
+  const define = ({ id, type, label }, lineNo) => {
+    if (!type && label === undefined) return;
+    const existing = allNodes.get(id)?.node;
+    if (!existing) addNode(scope(), id, type, label, lineNo);
+    else if (type && existing.type && existing.type !== type) {
+      err(lineNo, `"${id}" is already a ${existing.type} (line ${existing.line}). Each step can be described once.`);
+    } else {
+      err(lineNo, `"${id}" is already described on line ${existing.line}.`, 'warning');
+    }
+  };
+
+  /** Open the { } of a step. */
+  const open = (id, lineNo) => {
+    const found = allNodes.get(id);
+    const node = found ? found.node : addNode(scope(), id, null, undefined, lineNo);
+    if (node.type && node.type !== 'subprocess') {
+      err(lineNo, `Only a subprocess can hold other steps in { }. "${id}" is a ${node.type}.`);
+    } else if (node.opened) {
+      err(lineNo, `"${id}" already has its steps in { } (line ${node.opened}).`);
+    } else if (found && found.scope !== scope()) {
+      err(lineNo, `"${id}" belongs to another level (line ${node.line}), so its { } can't be here.`);
+    } else {
+      node.opened = lineNo;
+      node.children ??= newScope(node);
+      stack.push(node.children);
+    }
+  };
+
+  /**
+   * Read `step -> step -> step {`. With `from`, the line starts at an arrow that
+   * leaves that step (after a closing brace).
+   */
+  const readChain = (statement, lineNo, from) => {
+    const opens = statement.endsWith('{');
+    const parts = splitArrows(opens ? statement.slice(0, -1).trim() : statement);
+    let head = null;
+    let last = from;
+    if (from === undefined) {
+      head = readStep(parts[0], lineNo, { afterArrow: false });
+      if (!head) return;
+      if (parts.length === 1 && !head.type && head.label === undefined && !opens) {
+        err(lineNo, `"${head.id}" needs words to show (${head.id} "Label") or an arrow (${head.id} -> next).`);
+        return;
+      }
+      define(head, lineNo);
+      last = head.id;
+    }
+    for (const part of parts.slice(1)) {
+      const step = readStep(part, lineNo, { afterArrow: true });
+      if (!step) return;
+      define(step, lineNo);
+      const edge = { id: `e${++edgeSeq}`, from: last, to: step.id, line: lineNo };
+      if (step.arrowLabel) edge.label = step.arrowLabel;
+      scope().edges.push(edge);
+      last = step.id;
+    }
+    // `sub:a "A" -> b {` has always opened a; otherwise the brace opens the step beside it.
+    const owner = head && head.type === 'subprocess' ? head.id : last;
+    if (opens) open(owner, lineNo);
+    else braceOwner = owner;
   };
 
   const lines = text.split(/\r?\n/);
@@ -130,13 +252,13 @@ export function parseDSL(text) {
     const line = stripComment(raw).trim();
     if (!line) return;
 
-    const pendingSub = lastSubprocess;
-    lastSubprocess = null;
+    const pending = braceOwner;
+    braceOwner = null;
 
-    // "{" on its own line opens the subprocess defined just before it.
+    // "{" on its own line opens the step just before it.
     if (line === '{') {
-      if (pendingSub) stack.push(pendingSub);
-      else err(lineNo, '"{" must come right after a subprocess line, like: sub:pay "Pay" {');
+      if (pending) open(pending, lineNo);
+      else err(lineNo, '"{" must come right after a step, like: pay "Pay" {');
       return;
     }
 
@@ -148,81 +270,12 @@ export function parseDSL(text) {
         return;
       }
       const closed = stack.pop();
-      if (rest) {
-        if (!rest.startsWith('->')) {
-          err(lineNo, `Unexpected text after "}": ${rest}`);
-          return;
-        }
-        addChain(closed.owner.id, splitArrows(rest).slice(1), lineNo);
-      }
+      if (rest.startsWith('->')) readChain(rest, lineNo, closed.owner.id);
+      else if (rest) err(lineNo, `Unexpected text after "}": ${rest}`);
       return;
     }
 
-    // Node definition: type:id "Label" [-> chain] [{]
-    const nodeMatch = line.match(NODE_RE);
-    if (nodeMatch) {
-      const [, typeRaw, id, labelRaw, restRaw] = nodeMatch;
-      const type = TYPE_ALIASES[typeRaw] || typeRaw;
-      if (!NODE_TYPES.includes(type)) {
-        err(lineNo, `Unknown node type "${typeRaw}". Use one of: start, end, task, gateway, event, data, annotation, sub.`);
-        return;
-      }
-      let rest = restRaw.trim();
-      let opens = false;
-      if (rest.endsWith('{')) {
-        opens = true;
-        rest = rest.slice(0, -1).trim();
-      }
-      if (rest && !rest.startsWith('->')) {
-        err(lineNo, `Unexpected text after the label: ${rest}`);
-        return;
-      }
-      let label = labelRaw;
-      if (label === undefined) {
-        err(lineNo, `Node "${id}" has no label. Write it like: ${type === 'subprocess' ? 'sub' : type}:${id} "Label"`, 'warning');
-        label = id;
-      }
-
-      let node;
-      const existing = allNodes.get(id);
-      if (existing) {
-        if (existing.node.type !== type) {
-          err(lineNo, `"${id}" is already a ${existing.node.type} (line ${existing.node.line}). Each id can be defined once.`);
-        } else {
-          err(lineNo, `"${id}" is already defined on line ${existing.node.line}.`, 'warning');
-        }
-        node = existing.node;
-      } else {
-        node = { id, type, label, line: lineNo };
-        if (type === 'subprocess') node.children = newScope(node);
-        scope().nodes.push(node);
-        allNodes.set(id, { node, scope: scope() });
-      }
-
-      if (rest) addChain(id, splitArrows(rest).slice(1), lineNo);
-
-      if (type === 'subprocess' && !existing) {
-        if (opens) stack.push(node.children);
-        else lastSubprocess = node.children;
-      } else if (opens) {
-        err(lineNo, `Only a subprocess can hold other nodes in { }. "${id}" is a ${existing ? 'node defined earlier' : type}.`);
-      }
-      return;
-    }
-
-    // Connection chain: a -> b [label: "x"] -> c
-    if (hasArrow(line)) {
-      const parts = splitArrows(line);
-      const first = parts[0];
-      if (!ID_RE.test(first)) {
-        err(lineNo, `"${first}" is not a node id. A connection looks like: a -> b`);
-        return;
-      }
-      addChain(first, parts.slice(1), lineNo);
-      return;
-    }
-
-    err(lineNo, 'Can\'t read this line. Define a node (task:id "Label") or connect nodes (a -> b).');
+    readChain(line, lineNo);
   });
 
   for (let i = stack.length - 1; i >= 1; i--) {
@@ -230,16 +283,31 @@ export function parseDSL(text) {
     err(owner.line, `Subprocess "${owner.id}" is missing its closing "}".`);
   }
 
-  // Resolve arrows. An arrow stays inside one level: it can't reach into or out
-  // of a subprocess.
+  // Steps only named in arrows. Outer levels go first, so a name used outside a
+  // subprocess belongs there.
+  const described = [...allNodes.keys()];
+  const addMentioned = (sc) => {
+    const count = sc.nodes.length;
+    for (const edge of sc.edges) {
+      for (const id of [edge.from, edge.to]) {
+        if (allNodes.has(id)) continue;
+        addNode(sc, id, null, undefined, edge.line);
+        const meant = described.find((other) => looksLikeTypo(id, other));
+        if (meant) err(edge.line, `"${id}" is drawn as a new step. Did you mean "${meant}"? If not, give it words: ${id} "${labelFromId(id)}"`, 'warning');
+      }
+    }
+    // The layout starts a loop at the first step, so keep the order they were written in.
+    if (sc.nodes.length > count) sc.nodes.sort((a, b) => firstSeen.get(a.id) - firstSeen.get(b.id));
+    sc.nodes.forEach((n) => n.children && addMentioned(n.children));
+  };
+  addMentioned(root);
+
+  // An arrow stays inside one level: it can't reach into or out of a subprocess.
+  // Once a level's arrows are settled, they tell the type of its untyped steps.
   const resolveScope = (sc) => {
     sc.edges = sc.edges.filter((edge) => {
       for (const end of [edge.from, edge.to]) {
         const found = allNodes.get(end);
-        if (!found) {
-          err(edge.line, `There is no node named "${end}".`);
-          return false;
-        }
         if (found.scope !== sc) {
           const there = found.scope.owner ? `inside subprocess "${found.scope.owner.id}"` : 'outside the subprocess';
           const here = sc.owner ? `inside subprocess "${sc.owner.id}"` : 'at the top level';
@@ -249,7 +317,11 @@ export function parseDSL(text) {
       }
       return true;
     });
-    sc.nodes.forEach((n) => n.children && resolveScope(n.children));
+    const flowEdges = sc.edges.filter((e) => isFlowNode(allNodes.get(e.from).node) && isFlowNode(allNodes.get(e.to).node));
+    sc.nodes.forEach((n) => {
+      n.type ??= inferType(n, flowEdges);
+      if (n.children) resolveScope(n.children);
+    });
   };
   resolveScope(root);
 

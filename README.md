@@ -4,7 +4,7 @@ BPMN diagrams, the chill way. Write a process as text and get a clean, readable 
 
 ## Features
 
-- **Small text language** for diagrams: eight BPMN-style node types, labeled arrows, loops and nested subprocesses
+- **Small text language** for diagrams: starts, ends and decisions worked out from the arrows, eight BPMN-style step types, labeled arrows, loops and nested subprocesses
 - **Readable layout**: arrows run straight with right-angle bends, labels never overlap, text wraps instead of being cut, and colors meet WCAG contrast in light and dark mode
 - **Flow direction**: top to bottom or left to right, picked automatically for the screen size or set by hand
 - **Phone friendly**: one pane at a time, pinch to zoom, drag to pan, tap a subprocess to open it
@@ -27,32 +27,41 @@ Opening `index.html` straight from disk won't work, because browsers block JavaS
 ## Syntax
 
 ```
-// Lines starting with // are comments
-start:start "Order received"
-task:check "Check stock"
-gateway:inStock "In stock?"
-task:pack "Pack the order"
-task:reorder "Reorder from supplier"
-sub:ship "Ship it" {
-  start:s "Packed"
-  task:label "Print label"
-  end:e "Shipped"
-  s -> label -> e
-}
-end:done "Order complete"
-
-start -> check -> inStock
-inStock -> pack [label: "Yes"]
-inStock -> reorder [label: "No"]
+// Order handling
+order "Order received" -> check "Check stock"
+check -> inStock "In stock?"
+inStock -> pack "Pack the order" [Yes]
+inStock -> reorder "Reorder from supplier" [No]
 reorder -> check
-pack -> ship -> done
+
+pack -> ship "Ship it" {
+  packed -> printLabel -> handToCarrier -> shipped
+} -> done "Order complete"
 ```
 
-- A node is `type:id "Label"`. The types are `start`, `end`, `task`, `gateway`, `event`, `data`, `annotation` and `sub` (subprocess).
-- An arrow is `a -> b`, and arrows can chain: `a -> b -> c`. Add `[label: "Yes"]` after a target to label that arrow.
-- A subprocess holds its own nodes and arrows between `{` and `}`.
+- **Arrows make the diagram.** `a -> b -> c` is a complete diagram: naming a step in an arrow is enough to draw it.
+- **Words go in quotes**, once per step, wherever you like: `a "Label"`, on its own line or inside a chain. A step without words shows its name, so `packOrder` and `pack_order` both read "Pack order".
+- **Arrow labels go in brackets** after the step the arrow points to: `a -> b [Yes]`. The longer `[label: "Yes"]` works too.
+- **A subprocess** is a step with its own steps between `{` and `}`.
 - Arrows to or from an `annotation` draw as dotted lines with no arrowhead, and arrows to or from `data` draw dotted with an open arrowhead, as in BPMN.
-- Mistakes are listed with their line numbers, and the rest of the diagram still draws.
+- Mistakes are listed with their line numbers, and the rest of the diagram still draws. A new name one letter away from a step you described gets a "Did you mean" note.
+
+### How a step gets its type
+
+The first line that fits decides:
+
+| The step | is drawn as |
+| --- | --- |
+| has its own steps in `{ }` | subprocess |
+| has more than one way out, and ends in `?` or has labels on those arrows | gateway |
+| has nothing leading to it | start |
+| has nothing after it | end |
+| has more than one way out | gateway |
+| is anything else, or isn't connected | task |
+
+Each subprocess has its own start and end. When a loop goes back to the first step, something does lead to it, so it is a task; put a step before it to get a start.
+
+To choose the type yourself, write it in front: `task:check "Check stock"`. The types are `start`, `end`, `task`, `gateway`, `event`, `data`, `annotation` and `sub`. `event`, `data` and `annotation` are never guessed.
 
 ## Keyboard
 
