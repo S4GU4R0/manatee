@@ -1,0 +1,10 @@
+// no types anywhere: start, end and decisions come from the arrows
+draft "Write the draft" -> review "Good enough?"
+review -> publish "Publish it" [Yes] -> tell
+review -> rewrite "Rewrite the weak parts" [No] -> review
+publish -> archive
+tell "Tell readers" {
+  sendEmail -> sent "Did it send?"
+  sent -> finished [Yes]
+  sent -> sendEmail [No]
+}
