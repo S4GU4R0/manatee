@@ -12,7 +12,7 @@ start "Order received" -> check "Check stock" -> inStock "In stock?"
 inStock -"Yes"-> pack "Pack the order" -> ship "Ship it" {
   s "Packed" -> label "Print label" -> pickup "Hand to carrier" -> e "Shipped"
 } -> done "Order complete"
-inStock -"No"-> reorder "Reorder from supplier" -> inStock
+inStock -"No"-> reorder "Reorder from supplier" -> check
 ```
 
 - A node is its name.
@@ -35,43 +35,12 @@ inStock -"No"-> reorder "Reorder from supplier" -> inStock
 - Lines starting with `//` are comments.
 - Old forms still work: `type:id "Label"` and `b [label: "Yes"]`.
 - `subprocess` also works as a type word.
-- A name with no label uses the name as its label.
-- An explicit type word wins over the inferred type.
 - Arrows to or from a data or annotation node do not count as sequence flow.
-- A later mention may fill in a missing label or type.
-- A different later label or type keeps the first one and warns.
 - `{` may sit on its own line right after the node line.
 - Only a subprocess can hold nodes in `{` and `}`.
-- Subprocesses may nest.
 - A trailing `//` comment works outside quotes.
 - Blank lines are ignored.
-- Names may contain letters, digits, and underscores. Hyphens may sit inside a name, but not at the start or end.
 - Spaces around `->` are optional.
-- One node takes one label and one type word.
-
-## Diagram links
-
-The diagram text goes in the `d` query parameter as base64 of the URI-encoded text.
-
-JavaScript:
-
-```javascript
-'https://s4gu4r0.github.io/manatee/?d=' + encodeURIComponent(btoa(encodeURIComponent(text)))
-```
-
-Python:
-
-```python
-import base64, urllib.parse
-d = base64.b64encode(urllib.parse.quote(text, safe="-_.!~*'()").encode()).decode()
-url = 'https://s4gu4r0.github.io/manatee/?d=' + urllib.parse.quote(d, safe='')
-```
-
-The safe set is exactly the characters encodeURIComponent leaves alone, so the Python and JavaScript links come out identical.
-
-## Embedding
-
-The same link works as the `src` of an iframe. There is no embed mode. There is no API.
 
 ## Errors
 
@@ -83,3 +52,4 @@ Mistakes are listed with their line numbers, and the rest of the diagram still d
 - Reuse names to branch and join.
 - End decision labels with "?".
 - Put the type word only when the shape is not obvious.
+- Keep every name unique across the whole diagram, subprocesses included, because names are shared.
