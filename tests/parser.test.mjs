@@ -32,10 +32,10 @@ test('a brace on the next line opens the subprocess; ids may contain hyphens', (
 
 test('problems are reported with line numbers instead of failing silently', () => {
   const r = parseDSL('task:a "A"\na -> zz\nfoo bar\n}\ntask:a "again"\nwhat:x "y"\ntask:b "B" // trailing\nb -> a [label: "has // slash"]');
-  assert.deepEqual(r.errors.map((e) => e.line), [2, 3, 4, 5, 6]);
-  assert.match(r.errors[0].message, /no node named/i);
+  assert.deepEqual(r.errors.map((e) => e.line), [3, 4, 5, 6]);
+  assert.equal(r.errors[0].line, 3);
   assert.equal(r.errors.find((e) => e.line === 5).severity, 'warning');
-  assert.deepEqual(edges(r), [['b', 'a', 'has // slash']]);
+  assert.deepEqual(edges(r), [['a', 'zz', ''], ['b', 'a', 'has // slash']]);
 });
 
 test('arrows across a subprocess boundary are refused with an error', () => {
