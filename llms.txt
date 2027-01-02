@@ -70,9 +70,37 @@ url = 'https://s4gu4r0.github.io/manatee/?d=' + urllib.parse.quote(d, safe='')
 
 The safe set is exactly the characters encodeURIComponent leaves alone, so the Python and JavaScript links come out identical.
 
+## Image links
+
+The same d value gives an image of the diagram.
+
+- PNG: https://n8n.saguaroprole.com/webhook/manatee.png?d=<d>
+- SVG: https://n8n.saguaroprole.com/webhook/manatee.svg?d=<d>
+
+Optional extra query values: theme=dark (default light) and dir=TD|LR (dir=TD or dir=LR; default auto, which picks whichever direction shows the diagram largest in a 4:3 frame); every subprocess is drawn open.
+
+The PNG works in an img tag and in Markdown image syntax, for example ![diagram](https://n8n.saguaroprole.com/webhook/manatee.png?d=...).
+
+Building it from a share link means replacing 'https://s4gu4r0.github.io/manatee/?d=' with 'https://n8n.saguaroprole.com/webhook/manatee.png?d='.
+
+JavaScript:
+
+```javascript
+'https://n8n.saguaroprole.com/webhook/manatee.png?d=' + encodeURIComponent(btoa(encodeURIComponent(text)))
+```
+
+Python:
+
+```python
+d = base64.b64encode(urllib.parse.quote(text, safe="-_.!~*'()").encode()).decode()
+url = 'https://n8n.saguaroprole.com/webhook/manatee.png?d=' + urllib.parse.quote(d, safe='')
+```
+
+The image is drawn by an n8n workflow on the owner's server with Manatee's own code and the PNG is made by wsrv.nl, so both wsrv.nl and the n8n server see the diagram. The image needs a connection, unlike the app.
+
 ## Embedding
 
-The same link works as the `src` of an iframe. There is no embed mode. There is no API.
+The same link works as the `src` of an iframe. There is no embed mode. For a picture instead of the live app, use an image link.
 
 ## Errors
 
@@ -85,4 +113,3 @@ Mistakes are listed with their line numbers, and the rest of the diagram still d
 - End decision labels with "?".
 - Put the type word only when the shape is not obvious.
 - Keep every name unique across the whole diagram, subprocesses included, because names are shared.
-

@@ -10,6 +10,7 @@ BPMN diagrams, the chill way. Write a process as text and get a clean, readable 
 - **Phone friendly**: one pane at a time, pinch to zoom, drag to pan, tap a subprocess to open it
 - **Works offline**: a service worker caches every file after the first visit, and nothing loads from another site
 - **Shareable**: the diagram is stored in the page address
+- **Image links**: a PNG or SVG of any diagram from the same link data
 - **No build step**: vanilla JavaScript modules, about 42 KB compressed including Pico CSS
 
 ## Usage
@@ -46,6 +47,12 @@ inStock -"No"-> reorder "Reorder from supplier" -> check
 - Mistakes are listed with their line numbers, and the rest of the diagram still draws.
 
 Old lines still work: `task:check "Check stock"` and `b [label: "Yes"]`.
+
+## Image links
+
+A PNG or SVG of any diagram can be fetched from the same link data: `https://n8n.saguaroprole.com/webhook/manatee.png?d=<d>` (use `.svg` for SVG). Add `theme=dark` (default light) or `dir=TD`/`dir=LR` (default auto).
+wsrv.nl and the n8n server both see the diagram, so image links need a connection.
+The command palette has 'Copy PNG image link' to copy a PNG link for the current diagram.
 
 ## Keyboard
 

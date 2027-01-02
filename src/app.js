@@ -368,6 +368,10 @@ function linkFor(text) {
   url.searchParams.set('d', encode(text));
   return url.toString();
 }
+const IMAGE_BASE = 'https://n8n.saguaroprole.com/webhook/manatee';
+function imageLinkFor(text) {
+  return IMAGE_BASE + '.png?d=' + encodeURIComponent(encode(text));
+}
 let urlTimer;
 function updateUrl() {
   clearTimeout(urlTimer);
@@ -402,6 +406,16 @@ async function share() {
   } catch (err) {
     if (err && err.name === 'AbortError') return;
     window.prompt('Copy this link:', url);
+  }
+}
+
+async function copyImageLink() {
+  const url = imageLinkFor(state.text);
+  try {
+    await navigator.clipboard.writeText(url);
+    toast('Image link copied');
+  } catch {
+    window.prompt('Copy this image link:', url);
   }
 }
 
@@ -449,6 +463,7 @@ const COMMANDS = [
   { id: 'import', name: 'Open a file', run: () => $('file-input').click() },
   { id: 'export', name: 'Save as a file', run: exportFile },
   { id: 'share', name: 'Copy share link', run: share },
+  { id: 'image-link', name: 'Copy PNG image link', run: copyImageLink },
   { id: 'example', name: 'Load the example diagram', run: loadExample },
   { id: 'code', name: 'Go to the code', run: () => (PHONE.matches ? setMode('code') : editor.focus()) },
   { id: 'diagram', name: 'Go to the diagram', run: () => (PHONE.matches && setMode('diagram'), svg.focus()) },
