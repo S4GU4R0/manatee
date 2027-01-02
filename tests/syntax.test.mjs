@@ -130,11 +130,43 @@ test('R10 old syntax mixed with new syntax still parses exactly as before', () =
   assert.deepEqual(edges(r), [['a', 'b', 'Yes'], ['b', 'c', 'No'], ['a', 'g', ''], ['g', 'b', '']]);
 });
 
-test('R3 unknown extra words, two labels, and two type words are errors on that line', () => {
+test('R3 unknown extra words, two labels, and two type words are errors on that line but keep the node', () => {
   const r = parseDSL('a bogus\nb "B" "again"\nc task gateway\nd task task');
   assert.deepEqual(r.errors.map((e) => [e.line, e.severity]), [[1, 'error'], [2, 'error'], [3, 'error'], [4, 'error']]);
-  assert.equal(r.flow.nodes.length, 0);
+  assert.deepEqual(r.flow.nodes.map((n) => [n.id, n.type, n.label]), [
+    ['a', 'task', 'a'],
+    ['b', 'task', 'B'],
+    ['c', 'task', 'c'],
+    ['d', 'task', 'd'],
+  ]);
   assert.equal(r.flow.edges.length, 0);
+});
+
+test('R11 partial line: a task "T" task keeps node a (task, "T") with one error for the second type word', () => {
+  const r = parseDSL('a task "T" task');
+  assert.deepEqual(r.errors.map((e) => [e.line, e.severity]), [[1, 'error']]);
+  assert.deepEqual(r.flow.nodes.map((n) => [n.id, n.type, n.label]), [['a', 'task', 'T']]);
+  assert.deepEqual(edges(r), []);
+});
+
+test('R11 partial line: a "x" "y" keeps node a with label "x" and one error', () => {
+  const r = parseDSL('a "x" "y"');
+  assert.deepEqual(r.errors.map((e) => [e.line, e.severity]), [[1, 'error']]);
+  assert.deepEqual(r.flow.nodes.map((n) => [n.id, n.type, n.label]), [['a', 'task', 'x']]);
+  assert.deepEqual(edges(r), []);
+});
+
+test('R11 partial line: foo bar -> c keeps foo, the edge foo -> c, and one error for "bar"', () => {
+  const r = parseDSL('foo bar -> c');
+  assert.deepEqual(r.errors.map((e) => [e.line, e.severity]), [[1, 'error']]);
+  assert.deepEqual(r.flow.nodes.map((n) => [n.id, n.type, n.label]), [['foo', 'start', 'foo'], ['c', 'end', 'c']]);
+  assert.deepEqual(edges(r), [['foo', 'c', '']]);
+});
+
+test('R12 every non-comment line of DEFAULT_DIAGRAM that is not a lone } holds an arrow', () => {
+  const lines = DEFAULT_DIAGRAM.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('//') && l !== '}');
+  assert.ok(lines.length > 0);
+  for (const line of lines) assert.ok(line.includes('->'), `line has no arrow: ${line}`);
 });
 
 test('R12 DEFAULT_DIAGRAM is the same diagram in the new, shorter syntax', () => {
@@ -148,18 +180,18 @@ test('R12 DEFAULT_DIAGRAM is the same diagram in the new, shorter syntax', () =>
     ['check', 'task', 'Check stock'],
     ['inStock', 'gateway', 'In stock?'],
     ['pack', 'task', 'Pack the order'],
-    ['reorder', 'task', 'Reorder from supplier'],
     ['ship', 'subprocess', 'Ship it'],
     ['done', 'end', 'Order complete'],
+    ['reorder', 'task', 'Reorder from supplier'],
   ]);
   assert.deepEqual(edges(r), [
     ['start', 'check', ''],
     ['check', 'inStock', ''],
     ['inStock', 'pack', 'Yes'],
-    ['inStock', 'reorder', 'No'],
-    ['reorder', 'check', ''],
     ['pack', 'ship', ''],
     ['ship', 'done', ''],
+    ['inStock', 'reorder', 'No'],
+    ['reorder', 'check', ''],
   ]);
   assert.equal(r.flow.edges.length, 7);
   assert.deepEqual(n.ship.children.nodes.map((x) => [x.id, x.type, x.label]), [

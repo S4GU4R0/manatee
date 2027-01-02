@@ -13,7 +13,8 @@
  * Old lines still work: task:check "Check stock" and b [label: "Yes"].
  *
  * parseDSL never throws. Problems come back in `errors`, each with a line number,
- * and everything that could be understood is still returned.
+ * and everything that could be understood is still returned. One bad part is
+ * reported and skipped; the rest of its line is kept.
  */
 
 export const NODE_TYPES = ['start', 'end', 'task', 'gateway', 'event', 'data', 'annotation', 'subprocess'];
@@ -37,24 +38,11 @@ const ID_SRC = '[\\p{L}\\p{N}_](?:[\\p{L}\\p{N}_-]*[\\p{L}\\p{N}_])?';
 const WORD_RE = new RegExp(`^(?:([A-Za-z]+):)?(${ID_SRC})`, 'u');
 
 export const DEFAULT_DIAGRAM = `// Order handling
-start "Order received"
-check "Check stock"
-inStock "In stock?"
-pack "Pack the order"
-reorder "Reorder from supplier"
-ship "Ship it" {
-  s "Packed"
-  label "Print label"
-  pickup "Hand to carrier"
-  e "Shipped"
-  s -> label -> pickup -> e
-}
-done "Order complete"
-start -> check -> inStock
-inStock -"Yes"-> pack
-inStock -"No"-> reorder
-reorder -> check
-pack -> ship -> done`;
+start "Order received" -> check "Check stock" -> inStock "In stock?"
+inStock -"Yes"-> pack "Pack the order" -> ship "Ship it" {
+  s "Packed" -> label "Print label" -> pickup "Hand to carrier" -> e "Shipped"
+} -> done "Order complete"
+inStock -"No"-> reorder "Reorder from supplier" -> check`;
 
 /** Remove a trailing // comment that is not inside quotes. */
 function stripComment(line) {
@@ -204,6 +192,7 @@ export function parseDSL(text) {
 
     // One node: a name (or old type:id), then a quoted/bracketed label and
     // one type word in any order, then optionally the old [label: "x"].
+    // A bad part is reported and skipped; the rest of the node is kept.
     const parseSpec = () => {
       const t = peek();
       if (!t || t.kind !== 'word') {
@@ -214,10 +203,12 @@ export function parseDSL(text) {
       const id = t.id;
       let explicitType;
       if (t.typeRaw !== undefined) {
-        explicitType = t.typeRaw === 'sub' ? 'subprocess' : t.typeRaw;
-        if (!NODE_TYPES.includes(explicitType)) {
+        const raw = t.typeRaw === 'sub' ? 'subprocess' : t.typeRaw;
+        if (!NODE_TYPES.includes(raw)) {
           err(lineNo, `Unknown node type "${t.typeRaw}". Use one of: start, end, task, gateway, event, data, annotation, sub.`);
-          return null;
+          // Skip only the bad type prefix; keep the id and the rest.
+        } else {
+          explicitType = raw;
         }
       }
       let label;
@@ -226,36 +217,44 @@ export function parseDSL(text) {
         const p = peek();
         if (p.kind === 'arrow' || p.kind === 'amp' || p.kind === 'open' || p.kind === 'close') break;
         if (p.kind === 'quoted') {
-          if (label !== undefined) { err(lineNo, `Node "${id}" has two labels. Write one label, like: ${id} "Label"`); return null; }
+          if (label !== undefined) { err(lineNo, `Node "${id}" has two labels. Write one label, like: ${id} "Label"`); pos++; continue; }
           label = p.value;
           pos++;
           continue;
         }
         if (p.kind === 'bracket') {
           const b = bracketInfo(p.content);
-          if (b.kind === 'arrowLabel') { arrowLabel = b.label; pos++; break; }
+          if (b.kind === 'arrowLabel') {
+            if (arrowLabel !== undefined) { err(lineNo, `Node "${id}" has two arrow labels.`); pos++; continue; }
+            arrowLabel = b.label;
+            pos++;
+            continue;
+          }
           if (b.kind === 'nodeLabel') {
-            if (label !== undefined) { err(lineNo, `Node "${id}" has two labels. Write one label, like: ${id} "Label"`); return null; }
+            if (label !== undefined) { err(lineNo, `Node "${id}" has two labels. Write one label, like: ${id} "Label"`); pos++; continue; }
             label = b.label;
             pos++;
             continue;
           }
           err(lineNo, `Can't read "[${p.content}]". A label looks like: "Label" or ["Label"]`);
-          return null;
+          pos++;
+          continue;
         }
         if (p.kind === 'word') {
           const typeWord = p.typeRaw === undefined ? TYPE_WORDS.get(p.id) : undefined;
           if (typeWord !== undefined) {
-            if (explicitType !== undefined) { err(lineNo, `Node "${id}" has two types. Write one type word, like: ${id} task`); return null; }
+            if (explicitType !== undefined) { err(lineNo, `Node "${id}" has two types. Write one type word, like: ${id} task`); pos++; continue; }
             explicitType = typeWord;
             pos++;
             continue;
           }
           err(lineNo, `Unexpected word "${p.text}" after node "${id}". Parts after a name are a quoted label and one type word (start, end, task, gateway, event, data, annotation, sub).`);
-          return null;
+          pos++;
+          continue;
         }
         err(lineNo, `Can't read "${p.text}".`);
-        return null;
+        pos++;
+        continue;
       }
       return { id, explicitType, label, arrowLabel };
     };
