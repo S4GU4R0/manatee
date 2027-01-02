@@ -1,0 +1,59 @@
+# Manatee
+
+> Manatee is a small offline web app that turns plain text into BPMN diagrams, like Mermaid but for BPMN. Live at https://s4gu4r0.github.io/manatee/.
+
+## Syntax
+
+Main example:
+
+```
+// Order handling
+start "Order received" -> check "Check stock" -> inStock "In stock?"
+inStock -"Yes"-> pack "Pack the order" -> ship "Ship it" {
+  s "Packed" -> label "Print label" -> pickup "Hand to carrier" -> e "Shipped"
+} -> done "Order complete"
+inStock -"No"-> reorder "Reorder from supplier" -> check
+```
+
+- A node is its name.
+- Quoted text next to it is its label.
+- `["text"]` next to it is its label.
+- A type word may follow the name in any order.
+- Start and end come from the arrows.
+- A label ending in "?" makes a gateway.
+- A node is defined inline the first time it appears.
+- Later mentions use the name only.
+- `a -> b -> c` chains.
+- `&` branches apart and joins back. Example: `g -> a & b -> j`.
+- Arrow labels sit on the arrow in quotes. Example: `a -"Yes"-> b`.
+- A node followed by `{` holds a subprocess until `}`.
+- `} -> next` closes a subprocess and connects it.
+- Arrows cannot cross a subprocess edge.
+- Lines starting with `//` are comments.
+- Old forms still work: `type:id "Label"` and `b [label: "Yes"]`.
+
+## Diagram links
+
+The diagram text goes in the `d` query parameter as base64 of the URI-encoded text.
+
+JavaScript:
+
+```javascript
+'https://s4gu4r0.github.io/manatee/?d=' + encodeURIComponent(btoa(encodeURIComponent(text)))
+```
+
+Python:
+
+```python
+import base64, urllib.parse
+d = base64.b64encode(urllib.parse.quote(text, safe="-_.!~*'()").encode()).decode()
+url = 'https://s4gu4r0.github.io/manatee/?d=' + urllib.parse.quote(d, safe='')
+```
+
+## Embedding
+
+The same link works as the `src` of an iframe. There is no embed mode. There is no API.
+
+## Errors
+
+Errors are listed with line numbers.
