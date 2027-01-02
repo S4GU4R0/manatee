@@ -74,14 +74,14 @@ The safe set is exactly the characters encodeURIComponent leaves alone, so the P
 
 The same d value gives an image of the diagram.
 
-- PNG: https://n8n.saguaroprole.com/webhook/manatee.png?d=<d>
-- SVG: https://n8n.saguaroprole.com/webhook/manatee.svg?d=<d>
-
-Optional extra query values: theme=dark (default light) and dir=TD|LR (dir=TD or dir=LR; default auto, which picks whichever direction shows the diagram largest in a 4:3 frame); every subprocess is drawn open.
-
-The PNG works in an img tag and in Markdown image syntax, for example ![diagram](https://n8n.saguaroprole.com/webhook/manatee.png?d=...).
-
-Building it from a share link means replacing 'https://s4gu4r0.github.io/manatee/?d=' with 'https://n8n.saguaroprole.com/webhook/manatee.png?d='.
+- PNG: `https://n8n.saguaroprole.com/webhook/manatee.png?d=<d>`
+- SVG: `https://n8n.saguaroprole.com/webhook/manatee.svg?d=<d>`
+- `theme=dark` draws the dark colors. The default is light.
+- `dir=TD` draws top to bottom and `dir=LR` left to right. The default is auto, which picks the direction that shows the diagram largest in a 4:3 frame.
+- Every subprocess is drawn open.
+- The PNG is drawn at twice the size of the SVG, so it stays sharp.
+- The PNG works as the `src` of an img tag and in Markdown: `![diagram](https://n8n.saguaroprole.com/webhook/manatee.png?d=<d>)`.
+- To turn a share link into a PNG link, replace `https://s4gu4r0.github.io/manatee/?d=` with `https://n8n.saguaroprole.com/webhook/manatee.png?d=`.
 
 JavaScript:
 
@@ -92,11 +92,12 @@ JavaScript:
 Python:
 
 ```python
+import base64, urllib.parse
 d = base64.b64encode(urllib.parse.quote(text, safe="-_.!~*'()").encode()).decode()
 url = 'https://n8n.saguaroprole.com/webhook/manatee.png?d=' + urllib.parse.quote(d, safe='')
 ```
 
-The image is drawn by an n8n workflow on the owner's server with Manatee's own code and the PNG is made by wsrv.nl, so both wsrv.nl and the n8n server see the diagram. The image needs a connection, unlike the app.
+An n8n workflow on the owner's server draws the image with Manatee's own code, and the free service wsrv.nl turns it into a PNG. Both of them see the diagram. Unlike the app, an image link needs a connection.
 
 ## Embedding
 

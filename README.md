@@ -50,9 +50,9 @@ Old lines still work: `task:check "Check stock"` and `b [label: "Yes"]`.
 
 ## Image links
 
-A PNG or SVG of any diagram can be fetched from the same link data: `https://n8n.saguaroprole.com/webhook/manatee.png?d=<d>` (use `.svg` for SVG). Add `theme=dark` (default light) or `dir=TD`/`dir=LR` (default auto).
-wsrv.nl and the n8n server both see the diagram, so image links need a connection.
-The command palette has 'Copy PNG image link' to copy a PNG link for the current diagram.
+The same `d` value as a share link gives a picture: `https://n8n.saguaroprole.com/webhook/manatee.png?d=<d>`, or `.svg` for an SVG. Add `theme=dark` for dark colors, or `dir=TD` or `dir=LR` to set the direction (the default is auto).
+The command palette has **Copy PNG image link** for the diagram on screen.
+An n8n workflow on the owner's server draws the image and wsrv.nl makes the PNG, so both see the diagram, and an image link needs a connection.
 
 ## Keyboard
 
