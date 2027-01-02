@@ -42,6 +42,8 @@ inStock -"No"-> reorder "Reorder from supplier" -> check
 - Arrows chain: `a -> b -> c`. The `&` sign branches apart and joins back: `g -> a & b -> j`.
 - An arrow label sits on the arrow in quotes: `inStock -"Yes"-> pack`.
 - A node followed by `{` holds a subprocess until `}`. `} -> next` closes it and connects it.
+- Arrows to or from an `annotation` draw as dotted lines with no arrowhead, and arrows to or from `data` draw dotted with an open arrowhead, as in BPMN.
+- Mistakes are listed with their line numbers, and the rest of the diagram still draws.
 
 Old lines still work: `task:check "Check stock"` and `b [label: "Yes"]`.
 
