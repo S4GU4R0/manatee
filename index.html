@@ -39,7 +39,7 @@
     <section class="pane code-pane" aria-label="Diagram code">
       <label for="editor" class="visually-hidden">Diagram code</label>
       <textarea id="editor" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"
-        placeholder='start:begin "Begin here"&#10;task:work "Do something"&#10;end:done "Done"&#10;&#10;begin -> work -> done'></textarea>
+        placeholder='begin "Begin here" -> work "Do something" -> done "Done"'></textarea>
       <div class="problems" id="problems" role="status" aria-live="polite" hidden></div>
     </section>
 
@@ -47,11 +47,11 @@
 
     <section class="pane diagram-pane" aria-label="Diagram">
       <svg id="diagram" tabindex="0" role="group" aria-label="Diagram. Arrow keys move, plus and minus zoom, F fits, Tab moves between steps."></svg>
-      <div class="empty" id="empty" hidden>Nothing to draw yet. Add a step in the code, for example <code>task:a "Do something"</code>.</div>
+      <div class="empty" id="empty" hidden>Nothing to draw yet. Add a step in the code, for example <code>a "Do something"</code>.</div>
       <div class="toolbar" role="toolbar" aria-label="View">
         <button type="button" data-cmd="direction" id="direction-btn" title="Flow direction">Auto ↓</button>
         <button type="button" data-cmd="zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
-        <button type="button" data-cmd="fit" id="zoom-level" title="Fit to screen" aria-label="Fit to screen">100%</button>
+        <button type="button" data-cmd="fit" id="zoom-level" title="Fit to screen">100%</button>
         <button type="button" data-cmd="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
       </div>
     </section>
@@ -66,13 +66,8 @@
       <p>Write a process as text and Manatee draws it as a BPMN diagram. Everything stays in your browser and works offline.</p>
 
       <h3>Steps and arrows</h3>
-      <pre><code>// a step: type:id "Label"
-start:begin "Begin here"
-task:work "Do something"
-end:done "All done"
-
-// arrows: from -> to (chains are fine)
-begin -> work -> done</code></pre>
+      <pre><code>begin "Begin here" -&gt; work "Do something" -&gt; done "All done"</code></pre>
+      <p>A node is its name. Quoted text next to it is its label: <code>check "Check stock"</code>. The bracket form <code>check["Check stock"]</code> means the same. A node is defined inline the first time it appears, anywhere in a chain. Later lines use the name only. Nothing points into a start. An end points nowhere. A label ending in <code>"?"</code> makes a decision.</p>
 
       <h3>Step types</h3>
       <ul class="types">
@@ -85,19 +80,23 @@ begin -> work -> done</code></pre>
         <li><code>data</code> data or a document: page with a folded corner</li>
         <li><code>annotation</code> note: open bracket, joined by a dotted line</li>
       </ul>
+      <p>A type word goes after the name, in any order. A type word is only needed when the shape is not obvious.</p>
 
       <h3>Labels on arrows</h3>
-      <pre><code>gateway:ok "Is it good?"
-ok -> ship [label: "Yes"]
-ok -> fix [label: "No"]</code></pre>
+      <pre><code>ok "Is it good?"
+ok -"Yes"-&gt; ship
+ok -"No"-&gt; fix</code></pre>
+      <p>An arrow label sits on the arrow in quotes.</p>
+
+      <h3>Branching and joining</h3>
+      <pre><code>g -&gt; a &amp; b -&gt; j</code></pre>
+      <p>The <code>&amp;</code> sign branches apart and joins back.</p>
 
       <h3>Subprocesses</h3>
-      <pre><code>sub:checkout "Checkout" {
-  start:s "Start"
-  task:pay "Pay"
-  end:e "Paid"
-  s -> pay -> e
-} -> thanks</code></pre>
+      <pre><code>checkout "Checkout" {
+  s "Start" -&gt; pay "Pay" -&gt; e "Paid"
+} -&gt; thanks</code></pre>
+      <p>A node followed by <code>{</code> holds a subprocess until <code>}</code>. <code>} -&gt; next</code> closes it and connects it.</p>
       <p>Tap the <strong>+</strong> on a subprocess, or focus it and press <kbd>Enter</kbd>, to open it in place. Arrows can't cross into or out of a subprocess; connect to the subprocess itself.</p>
 
       <h3>Viewing</h3>

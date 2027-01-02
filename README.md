@@ -27,32 +27,23 @@ Opening `index.html` straight from disk won't work, because browsers block JavaS
 ## Syntax
 
 ```
-// Lines starting with // are comments
-start:start "Order received"
-task:check "Check stock"
-gateway:inStock "In stock?"
-task:pack "Pack the order"
-task:reorder "Reorder from supplier"
-sub:ship "Ship it" {
-  start:s "Packed"
-  task:label "Print label"
-  end:e "Shipped"
-  s -> label -> e
-}
-end:done "Order complete"
-
-start -> check -> inStock
-inStock -> pack [label: "Yes"]
-inStock -> reorder [label: "No"]
-reorder -> check
-pack -> ship -> done
+// Order handling
+start "Order received" -> check "Check stock" -> inStock "In stock?"
+inStock -"Yes"-> pack "Pack the order" -> ship "Ship it" {
+  s "Packed" -> label "Print label" -> pickup "Hand to carrier" -> e "Shipped"
+} -> done "Order complete"
+inStock -"No"-> reorder "Reorder from supplier" -> check
 ```
 
-- A node is `type:id "Label"`. The types are `start`, `end`, `task`, `gateway`, `event`, `data`, `annotation` and `sub` (subprocess).
-- An arrow is `a -> b`, and arrows can chain: `a -> b -> c`. Add `[label: "Yes"]` after a target to label that arrow.
-- A subprocess holds its own nodes and arrows between `{` and `}`.
-- Arrows to or from an `annotation` draw as dotted lines with no arrowhead, and arrows to or from `data` draw dotted with an open arrowhead, as in BPMN.
-- Mistakes are listed with their line numbers, and the rest of the diagram still draws.
+- A node is its name. Quoted text next to it is its label: `check "Check stock"`. The bracket form `check["Check stock"]` means the same.
+- A type word goes after the name, in any order. The type words are `start`, `end`, `task`, `gateway`, `event`, `data`, `annotation` and `sub`. A type word is only needed when the shape is not obvious.
+- Start and end come from the arrows. Nothing points into a start. An end points nowhere. A label ending in `?` makes a decision (gateway).
+- A node is defined inline the first time it appears, anywhere in a chain. Later lines use the name only. For example, `B -> F` attaches to the existing `B`.
+- Arrows chain: `a -> b -> c`. The `&` sign branches apart and joins back: `g -> a & b -> j`.
+- An arrow label sits on the arrow in quotes: `inStock -"Yes"-> pack`.
+- A node followed by `{` holds a subprocess until `}`. `} -> next` closes it and connects it.
+
+Old lines still work: `task:check "Check stock"` and `b [label: "Yes"]`.
 
 ## Keyboard
 
